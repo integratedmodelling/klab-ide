@@ -666,9 +666,59 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
         }
         contextMenu.getItems().addAll(editLocally, new SeparatorMenuItem());
       }
+      var project = asset.parent(NavigableProject.class);
+      var operation = documentIndexOperation(asset);
+      if (project != null && operation != null) {
+        var changeIndex = new MenuItem(
+            operation == RepositoryState.Operation.UNSTAGE_DOCUMENTS ? "Unstage" : "Add to version control",
+            new IconLabel(MaterialDesign.MDI_GIT, 16, THEME_ICON_COLOR));
+        changeIndex.setOnAction(event -> {
+          if (documentIndexOperation(asset) == operation) {
+            updateDocumentIndex(project, operation, List.of(AuthoringSource.repositoryPath(document)));
+          }
+        });
+        contextMenu.getItems().add(changeIndex);
+      }
       var delete = new MenuItem("Delete", new IconLabel(Material2AL.DELETE, 16, THEME_ICON_COLOR));
       delete.setOnAction(e -> deleteDocument(document, asset));
       contextMenu.getItems().add(delete);
+    }
+  }
+
+  static RepositoryState.Operation documentIndexOperation(NavigableAsset asset) {
+    return switch (asset.localMetadata().get(
+        NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.class)) {
+      case UNTRACKED -> RepositoryState.Operation.STAGE_DOCUMENTS;
+      case ADDED -> RepositoryState.Operation.UNSTAGE_DOCUMENTS;
+      case null, default -> null;
+    };
+  }
+
+  static List<String> untrackedDocumentsInTree(TreeItem<NavigableAsset> projectNode) {
+    var paths = new ArrayList<String>();
+    collectUntrackedDocuments(projectNode, paths);
+    return paths;
+  }
+
+  private static void collectUntrackedDocuments(
+      TreeItem<NavigableAsset> item, List<String> paths) {
+    var asset = item.getValue();
+    if (asset instanceof KlabDocument<?> document) {
+      if (documentIndexOperation(asset) == RepositoryState.Operation.STAGE_DOCUMENTS) {
+        paths.add(AuthoringSource.repositoryPath(document));
+      }
+    } else {
+      for (var child : item.getChildren()) {
+        collectUntrackedDocuments(child, paths);
+      }
+    }
+  }
+
+  private void updateDocumentIndex(
+      NavigableProject project, RepositoryState.Operation operation, List<String> paths) {
+    if (!paths.isEmpty()) {
+      KlabIDEController.instance().manageProject(
+          service, project.getUrn(), operation, paths.toArray(String[]::new));
     }
   }
 
@@ -874,7 +924,8 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
     editor.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, activity);
   }
 
-  private void setupProjectMenu(ContextMenu contextMenu, NavigableProject project) {
+  private void setupProjectMenu(
+      ContextMenu contextMenu, NavigableProject project, TreeItem<NavigableAsset> projectNode) {
     if (!service.isLocal()) {
       var export = new MenuItem("Export to local services");
       export.setDisable(true);
@@ -985,7 +1036,18 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
 
     } else {
 
+      if (!untrackedDocumentsInTree(projectNode).isEmpty()) {
+        var addAll = new MenuItem(
+            "Add all untracked documents to version control",
+            new IconLabel(MaterialDesign.MDI_GIT, 16, THEME_ICON_COLOR));
+        addAll.setOnAction(event -> updateDocumentIndex(
+            project, RepositoryState.Operation.STAGE_DOCUMENTS, untrackedDocumentsInTree(projectNode)));
+        contextMenu.getItems().add(addAll);
+      }
+
       for (var op : RepositoryState.Operation.values()) {
+        if (op == RepositoryState.Operation.STAGE_DOCUMENTS
+            || op == RepositoryState.Operation.UNSTAGE_DOCUMENTS) continue;
 
         // these are confusing unless you know what they do
         if (!KlabIDEController.instance()
@@ -1006,7 +1068,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
                       case GET_LATEST -> MaterialDesign.MDI_CLOUD_DOWNLOAD;
                       case COMMIT_AND_SWITCH -> MaterialDesign.MDI_SOURCE_BRANCH;
                       case DISCARD_LOCAL_CHANGES -> MaterialDesign.MDI_RELOAD;
-                      case MERGE_CHANGES_FROM -> MaterialDesign.MDI_GIT;
+                      case MERGE_CHANGES_FROM, STAGE_DOCUMENTS, UNSTAGE_DOCUMENTS -> MaterialDesign.MDI_GIT;
                       case PUBLISH_CHANGES -> MaterialDesign.MDI_CLOUD_UPLOAD;
                       case SAVE_CHANGES -> MaterialDesign.MDI_CONTENT_SAVE;
                     },
@@ -1426,6 +1488,12 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
     return false;
   }
 
+  static String treeLabel(NavigableAsset asset) {
+    return asset instanceof KlabDocument<?> document
+        ? Theme.getLabel(asset, AuthoringSource.label(document))
+        : Theme.getLabel(asset);
+  }
+
   private static final class AssetTreeCell extends TreeCell<NavigableAsset> {
 
     WorkspaceEditor editor;
@@ -1533,12 +1601,8 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
     private void render(NavigableAsset asset, boolean empty) {
       if (asset != null && !empty) {
         // Let the cell skin truncate the name without shrinking the icon glyphs.
-        setText(
-            asset instanceof KlabDocument<?> document
-                ? AuthoringSource.label(document)
-                : Theme.getLabel(asset));
+        setText(treeLabel(asset));
         setTextOverrun(OverrunStyle.ELLIPSIS);
-        setTooltip(new Tooltip(getText()));
         var appearance = getTreeGraphics(asset);
         icon.setText(appearance.getText());
         if (!Objects.equals(icon.getFont(), appearance.getFont()))
@@ -1556,7 +1620,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
               contextMenu.setAutoHide(true);
               switch (asset) {
                 case NavigableProject project -> {
-                  editor.setupProjectMenu(contextMenu, project);
+                  editor.setupProjectMenu(contextMenu, project, getTreeItem());
                 }
                 case KlabDocument<?> document -> {
                   editor.setupDocumentMenu(contextMenu, document);

@@ -442,21 +442,7 @@ public enum Theme {
   public static <T> String getLabel(T asset) {
 
     if (asset instanceof NavigableAsset navigableAsset) {
-      var repositoryStatus =
-          navigableAsset
-              .localMetadata()
-              .get(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.class);
-      var ret = repositoryStatusPrefix(repositoryStatus) + navigableAsset.getUrn();
-      if (asset instanceof Project) {
-        var branch =
-            navigableAsset
-                .localMetadata()
-                .get(NavigableAsset.REPOSITORY_CURRENT_BRANCH_KEY, String.class);
-        if (branch != null) {
-          ret += " [" + branch + "]";
-        }
-      }
-      return ret;
+      return getLabel(navigableAsset, navigableAsset.getUrn());
     } else if (asset instanceof RuntimeAsset runtimeAsset) {
       // TODO all real chances first
       if (asset instanceof Observation observation) {
@@ -493,6 +479,19 @@ public enum Theme {
     return asset.toString();
   }
 
+  public static String getLabel(NavigableAsset asset, String name) {
+    var metadata = asset.localMetadata();
+    var label = repositoryStatusPrefix(
+        metadata.get(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.class)) + name;
+    if (asset instanceof Project) {
+      var branch = metadata.get(NavigableAsset.REPOSITORY_CURRENT_BRANCH_KEY, String.class);
+      if (branch != null) {
+        label += " [" + branch + "]";
+      }
+    }
+    return label;
+  }
+
   public static String repositoryStatusPrefix(RepositoryState.Status repositoryStatus) {
 
     if (repositoryStatus == null) {
@@ -500,7 +499,8 @@ public enum Theme {
     }
 
     return switch (repositoryStatus) {
-      case UNTRACKED, ADDED -> "? ";
+      case UNTRACKED -> "? ";
+      case ADDED -> "+ ";
       case CONFLICTED -> "! ";
       case MODIFIED -> "> ";
       // TODO more

@@ -12,10 +12,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import javafx.scene.control.TreeItem;
+import org.integratedmodelling.klab.api.data.RepositoryState;
 import org.integratedmodelling.klab.api.knowledge.KlabAsset.KnowledgeClass;
 import org.integratedmodelling.klab.api.knowledge.organization.impl.ProjectImpl;
 import org.integratedmodelling.klab.api.lang.kim.impl.KimNamespaceImpl;
 import org.integratedmodelling.klab.api.lang.kim.impl.KimOntologyImpl;
+import org.integratedmodelling.klab.api.services.resources.AuthoringSource;
 import org.integratedmodelling.klab.api.view.modeler.navigation.NavigableAsset;
 import org.integratedmodelling.klab.modeler.model.NavigableKimNamespace;
 import org.integratedmodelling.klab.modeler.model.NavigableKimOntology;
@@ -23,6 +25,61 @@ import org.integratedmodelling.klab.modeler.model.NavigableProject;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceEditorTest {
+
+  @Test
+  void treeLabelCombinesGitStatusWithTheAuthoringSourceName() {
+    var namespace = namespace("demo");
+    namespace.getMetadata().put(AuthoringSource.ID, "src/demo.kim");
+    var asset = new NavigableKimNamespace(namespace, null);
+    var metadata = asset.localMetadata();
+
+    assertEquals("demo [src/demo.kim]", WorkspaceEditor.treeLabel(asset));
+
+    metadata.put(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.MODIFIED);
+    assertEquals("> demo [src/demo.kim]", WorkspaceEditor.treeLabel(asset));
+    assertNull(WorkspaceEditor.documentIndexOperation(asset));
+
+    metadata.put(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.UNTRACKED);
+    assertEquals("? demo [src/demo.kim]", WorkspaceEditor.treeLabel(asset));
+    assertEquals(RepositoryState.Operation.STAGE_DOCUMENTS, WorkspaceEditor.documentIndexOperation(asset));
+
+    metadata.put(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.ADDED);
+    assertEquals("+ demo [src/demo.kim]", WorkspaceEditor.treeLabel(asset));
+    assertEquals(RepositoryState.Operation.UNSTAGE_DOCUMENTS, WorkspaceEditor.documentIndexOperation(asset));
+
+    metadata.remove(NavigableAsset.REPOSITORY_STATUS_KEY);
+    assertEquals("demo [src/demo.kim]", WorkspaceEditor.treeLabel(asset));
+  }
+
+  @Test
+  void bulkStagingIncludesCollapsedBranchesAndSkipsFilteredDocuments() {
+    var root = collidingProjectTree();
+    root.setExpanded(true);
+    var project = (NavigableProject) root.getValue();
+    var tracked = root.getChildren().getFirst();
+    var filtered = root.getChildren().getLast();
+    tracked.getValue().localMetadata().put(
+        NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.ADDED);
+    filtered.getValue().localMetadata().put(
+        NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.UNTRACKED);
+    root.getChildren().remove(filtered);
+
+    var source = ontology("declared.name");
+    source.getMetadata().put(AuthoringSource.ID, "src/physical-name.kwv");
+    var untracked = new NavigableKimOntology(source, project);
+    untracked.localMetadata().put(
+        NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.UNTRACKED);
+    var folder = new TreeItem<NavigableAsset>();
+    folder.getChildren().add(new TreeItem<>(untracked));
+    root.getChildren().add(folder);
+
+    var expected = List.of("src/physical-name.kwv");
+    assertEquals(expected, WorkspaceEditor.untrackedDocumentsInTree(root));
+    folder.setExpanded(true);
+    assertEquals(expected, WorkspaceEditor.untrackedDocumentsInTree(root));
+    root.setExpanded(false);
+    assertEquals(expected, WorkspaceEditor.untrackedDocumentsInTree(root));
+  }
 
   @Test
   void validationUpdateDoesNotCollapseDeclarationsWithEqualNavigablePaths() {
