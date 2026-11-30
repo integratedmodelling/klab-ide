@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.event.EventHandler;
@@ -1100,6 +1101,7 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
         "-color-warning-fg",
         "Local services are starting or stopping. Wait until status changes.");
     setStartButtonDisabled(true);
+    notifySoftwareStackStateListeners();
 
     Thread.ofVirtual()
         .name("klab-local-services-action")
@@ -2262,13 +2264,28 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
 
   public String certificateInstallationRejection() {
     if (certificateInstallationRunning.get()) return "Certificate authentication is already in progress";
-    if (localServiceActionRunning.get() || !canChangeSoftwareStack()) {
-      return "Stop all local services before replacing the certificate; their authentication would be compromised";
+    if (localServiceActionRunning.get() || !canChangeSoftwareStack()
+        || !engine().canChangeCertificate()) {
+      return "Stop all local services to import certificates or switch users";
     }
     return null;
   }
 
-  public CompletableFuture<UserScope> installCertificateAsync(File file) {
+  @Override
+  public List<String> getCertificateUsers() {
+    return modeler.getCertificateUsers();
+  }
+
+  public CompletableFuture<String> importCertificateAsync(File file) {
+    return runCertificateAction(() -> modeler.importCertificate(file), "Certificate import failed");
+  }
+
+  public CompletableFuture<UserScope> switchCertificateUserAsync(String username) {
+    return runCertificateAction(
+        () -> modeler.switchCertificateUser(username), "User authentication failed");
+  }
+
+  private <T> CompletableFuture<T> runCertificateAction(Supplier<T> action, String errorMessage) {
     var rejection = certificateInstallationRejection();
     if (rejection != null) return CompletableFuture.failedFuture(new IllegalStateException(rejection));
     if (!certificateInstallationRunning.compareAndSet(false, true)) {
@@ -2279,8 +2296,8 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
       return CompletableFuture.failedFuture(new IllegalStateException("Wait for the local service operation to finish"));
     }
     setStartButtonDisabled(true);
-    var result = StartupInitialization.run(() -> modeler.installCertificate(file));
-    return result.handleAsync((authenticated, failure) -> {
+    notifySoftwareStackStateListeners();
+    return StartupInitialization.run(action).handleAsync((value, failure) -> {
       try {
         var currentUser = modeler.engine().getOwner();
         if (currentUser != null && currentUser != user) {
@@ -2290,10 +2307,10 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
           notifyUser(user.getUser());
         }
         if (failure != null) {
-          handleNotification(Notification.error("Certificate installation failed", failure));
+          handleNotification(Notification.error(errorMessage, failure));
           throw new java.util.concurrent.CompletionException(failure);
         }
-        return authenticated;
+        return value;
       } finally {
         certificateInstallationRunning.set(false);
         localServiceActionRunning.set(false);

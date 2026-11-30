@@ -6,9 +6,11 @@ import static org.mockito.Mockito.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.layout.VBox;
 import org.integratedmodelling.klab.api.collections.Parameters;
@@ -56,6 +58,10 @@ class UserViewComponentTest {
     return ((Label) view.lookup(".user-certificate-drop-zone-label")).getText();
   }
 
+  static MenuButton accounts(UserViewComponent view) {
+    return (MenuButton) view.lookup(".certificate-user-menu");
+  }
+
   @Test void acceptsOneCertificateIncludingRenamedDownloads() throws Exception {
     var cert = Files.writeString(directory.resolve("klab.cert"), "data").toFile();
     var renamed = Files.writeString(directory.resolve("klab.cert (2)"), "data").toFile();
@@ -68,22 +74,53 @@ class UserViewComponentTest {
     assertFalse(UserViewComponent.acceptsCertificate(List.of()));
   }
 
-  @Test void showsProgressThenRefreshesIdentityAndCompletionMessage() throws Exception {
-    var old = user("old"); var next = user("new");
+  @Test void importAddsAccountAndSelectionRefreshesIdentity() throws Exception {
+    var saved = new AtomicReference<>(List.of("old"));
     var pending = new CompletableFuture<UserScope>();
-    var view = fx(() -> new UserViewComponent(old, () -> null, f -> pending));
+    var view = fx(() -> new UserViewComponent(user("old"), () -> null, saved::get,
+        file -> {
+          saved.set(List.of("new", "old"));
+          return CompletableFuture.completedFuture("new");
+        },
+        name -> {
+          assertEquals("new", name);
+          return pending;
+        }));
+    fx(() -> { view.importCertificate(directory.resolve("klab.cert").toFile()); return null; });
     fx(() -> {
-      view.installCertificate(directory.resolve("klab.cert").toFile());
+      assertEquals("old", accounts(view).getText());
+      assertTrue(text(view).contains("Certificate saved for new"));
+      assertEquals(List.of("new", "old"),
+          accounts(view).getItems().stream().map(item -> item.getText()).toList());
+      accounts(view).getItems().getFirst().fire();
       assertTrue(zone(view).getPseudoClassStates().contains(PseudoClass.getPseudoClass("busy")));
       assertTrue(zone(view).getChildren().stream().anyMatch(ProgressIndicator.class::isInstance));
-      assertTrue(text(view).contains("authenticating"));
+      assertTrue(accounts(view).isDisabled());
+      assertTrue(text(view).contains("Authenticating new"));
       return null;
     });
-    pending.complete(next);
+    pending.complete(user("new"));
     fx(() -> {
-      assertEquals("Certificate installed. Authenticated as new", text(view));
+      assertEquals("Authenticated as new", text(view));
       assertFalse(zone(view).getPseudoClassStates().contains(PseudoClass.getPseudoClass("busy")));
-      assertTrue(view.lookupAll(".label").stream().anyMatch(n -> n instanceof Label l && "new".equals(l.getText())));
+      assertEquals("new", accounts(view).getText());
+      return null;
+    });
+  }
+
+  @Test void localServicesDisableBothAccountActions() throws Exception {
+    var rejection = new AtomicReference<String>("Stop all local services");
+    var view = fx(() -> new UserViewComponent(user("old"), rejection::get, () -> List.of("new"),
+        file -> fail("Import is disabled"), name -> fail("Switching is disabled")));
+    fx(() -> {
+      assertTrue(accounts(view).isDisabled());
+      assertTrue(zone(view).isDisabled());
+      view.importCertificate(directory.resolve("klab.cert").toFile());
+      accounts(view).getItems().getFirst().fire();
+      rejection.set(null);
+      view.refreshAvailability();
+      assertFalse(accounts(view).isDisabled());
+      assertFalse(zone(view).isDisabled());
       return null;
     });
   }
@@ -91,14 +128,17 @@ class UserViewComponentTest {
   @Test void failureRemovesProgressAndAllowsRetry() throws Exception {
     var scope = user("user");
     var pending = new CompletableFuture<UserScope>();
-    var view = fx(() -> new UserViewComponent(scope, () -> null, f -> pending));
-    fx(() -> { view.installCertificate(directory.resolve("klab.cert").toFile()); return null; });
+    var view = fx(() -> new UserViewComponent(scope, () -> null, () -> List.of("other"),
+        file -> fail("No import expected"), name -> pending));
+    fx(() -> { view.switchUser("other"); return null; });
     pending.completeExceptionally(new IllegalStateException("Stop all local services"));
     fx(() -> {
       assertTrue(text(view).contains("Stop all local services"));
       assertTrue(zone(view).getPseudoClassStates().contains(PseudoClass.getPseudoClass("error")));
       assertFalse(zone(view).getChildren().stream().anyMatch(ProgressIndicator.class::isInstance));
       assertFalse(zone(view).getPseudoClassStates().contains(PseudoClass.getPseudoClass("busy")));
+      assertEquals("user", accounts(view).getText());
+      assertFalse(accounts(view).isDisabled());
       return null;
     });
   }
