@@ -74,6 +74,10 @@ enter a name and endpoint URL, select an authentication schema, and complete its
 required fields. Set allowed/excluded users and groups, or allow all authenticated
 users where appropriate, then select **Save credential set**.
 
+For a GitHub HTTPS repository, select **Git access token**. Enter your GitHub
+username and paste the token into **Personal access token**. To rotate it, edit
+the same set and enter the replacement token.
+
 Consumers refer to the set by its ID, as in a local project's Git credential choice.
 Secret values are stored on the service and are not returned to the form. When
 editing, leave a secret blank to retain it or use its explicit clear control to

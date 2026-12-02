@@ -161,7 +161,9 @@ public class AboutViewComponent extends BaseAssetViewComponent {
         .getChildren()
         .addAll(
             createResourceLinkButton(
-                "Documentation", Material2AL.DESCRIPTION, "https://docs.integratedmodelling.org"),
+                "Handbook",
+                Material2AL.DESCRIPTION,
+                "https://integratedmodelling.github.io/klab-handbook/"),
             createResourceLinkButton(
                 "Source code",
                 Material2AL.CODE,
@@ -170,6 +172,10 @@ public class AboutViewComponent extends BaseAssetViewComponent {
                 "Integrated Modelling",
                 Material2AL.LANGUAGE,
                 "https://www.integratedmodelling.org"),
+            createResourceLinkButton(
+                "Integrated Modelling Hub",
+                Material2AL.HOME,
+                "https://integratedmodelling.org/hub"),
             createResourceLinkButton(
                 "AGPL-3.0 license",
                 Material2AL.GAVEL,

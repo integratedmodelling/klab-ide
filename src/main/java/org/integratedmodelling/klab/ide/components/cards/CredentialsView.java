@@ -114,7 +114,9 @@ final class CredentialsView extends BorderPane {
         else if (selected.configuredFields().contains(field.name())) input.setPromptText("Stored securely; leave blank to keep");
       }
       inputs.put(field.name(), input);
-      fields.getChildren().addAll(new Label(field.label() + (field.required() ? " *" : "")), input);
+      var label = new Label(field.label() + (field.required() ? " *" : ""));
+      label.setLabelFor(input);
+      fields.getChildren().addAll(label, input);
       if (field.secret() && !field.required() && selected != null && selected.configuredFields().contains(field.name())) {
         var clear = new CheckBox("Clear stored " + field.label());
         clear.selectedProperty().addListener((o, previous, next) -> { if (next) clearFields.add(field.name()); else clearFields.remove(field.name()); });
@@ -131,7 +133,9 @@ final class CredentialsView extends BorderPane {
     var values = new LinkedHashMap<String, String>();
     for (var field : schema.fields()) {
       String value = inputs.get(field.name()).getText();
-      if (field.required() && value.isBlank() && (selected == null || !selected.configuredFields().contains(field.name()))) {
+      boolean keepStoredSecret = field.secret() && value.isEmpty() && selected != null
+          && selected.configuredFields().contains(field.name());
+      if (field.required() && value.isBlank() && !keepStoredSecret) {
         status.setText("Required field: " + field.label()); return;
       }
       if (!field.secret() || !value.isEmpty()) values.put(field.name(), value);
