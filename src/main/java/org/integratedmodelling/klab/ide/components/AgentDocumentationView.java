@@ -4,6 +4,12 @@ import atlantafx.base.theme.Styles;
 import atlantafx.base.theme.Tweaks;
 import atlantafx.base.util.BBCodeParser;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import javafx.application.Platform;
+import org.integratedmodelling.common.services.client.ResourcesMerger;
+import org.integratedmodelling.klab.api.documentation.FixtureDocumentation;
+import org.integratedmodelling.klab.api.scope.UserScope;
 import java.util.function.Function;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
@@ -21,12 +27,10 @@ import org.integratedmodelling.klab.ide.components.generic.DomainObjectView;
 import org.integratedmodelling.klab.ide.components.generic.TreeSearchField;
 import org.integratedmodelling.klab.ide.utils.BBCodeNodeRenderer;
 
-/** Compact, searchable documentation browser for agents and their verbs. */
+/** Searchable documentation browser for fixtures advertised by Resources services. */
 public final class AgentDocumentationView extends DomainObjectView {
 
-  public static final String AGENT_DOCUMENTATION = AgentDocumentationModel.AGENT_DOCUMENTATION;
   public static final String AGENT = AgentDocumentationModel.AGENT;
-  public static final String VERB = AgentDocumentationModel.VERB;
   public static final String DOCUMENTATION = AgentDocumentationModel.DOCUMENTATION;
   public static final String MARKDOWN = AgentDocumentationModel.MARKDOWN;
   public static final String SYNTAX = AgentDocumentationModel.SYNTAX;
@@ -36,21 +40,22 @@ public final class AgentDocumentationView extends DomainObjectView {
 
   private final Function<String, String> markdownToBBCode;
   private final TreeView<DomainObject> documentationTree = new TreeView<>();
+  private final Label status = new Label();
+  private boolean loading;
 
 
-  /** Create the view with mock data and the intentionally replaceable translation stub. */
   public AgentDocumentationView() {
     this(AgentDocumentationView::markdownToBBCode);
   }
 
   /**
-   * @param markdownToBBCode callback used only when a verb is rendered; callers may replace the
-   *     stub with the service-provided Markdown translator
+   * @param markdownToBBCode renderer used for the supplied documentation
    */
   public AgentDocumentationView(Function<String, String> markdownToBBCode) {
     this.markdownToBBCode = Objects.requireNonNull(markdownToBBCode, "markdownToBBCode");
 
     documentationTree.setShowRoot(false);
+    status.setPadding(new Insets(3, 5, 3, 5));
     documentationTree.getStyleClass().addAll(Tweaks.EDGE_TO_EDGE, Styles.DENSE);
     documentationTree.setCellFactory(ignored -> new DocumentationTreeCell());
     documentationTree.setStyle(COMPACT_STYLE);
@@ -58,7 +63,7 @@ public final class AgentDocumentationView extends DomainObjectView {
     var search = new TreeSearchField<>(documentationTree, AgentDocumentationModel::matches);
     search.setPadding(new Insets(4, 5, 4, 5));
 
-    var layout = new VBox(search, documentationTree);
+    var layout = new VBox(search, status, documentationTree);
     VBox.setVgrow(documentationTree, Priority.ALWAYS);
     layout.setStyle(COMPACT_STYLE);
     setFitToWidth(true);
@@ -66,7 +71,25 @@ public final class AgentDocumentationView extends DomainObjectView {
     setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
     setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
     setContent(layout);
-    setDomainObject(AgentDocumentationModel.mockDocumentation());
+    status.setText("No fixture documentation available");
+  }
+
+  /** Refresh on demand without blocking the editor event thread. */
+  void load(UserScope user, Set<FixtureDocumentation.Kind> kinds) {
+    if (loading) return;
+    loading = true;
+    status.setText("Loading fixture documentation…");
+    setDomainObject(null);
+    CompletableFuture.supplyAsync(
+            () -> new ResourcesMerger(user).documentation(kinds, Set.of(), user),
+            Thread::startVirtualThread)
+        .whenComplete((documentation, failure) -> Platform.runLater(() -> {
+          loading = false;
+          status.setText(failure == null
+              ? "No fixture documentation available"
+              : "Could not load fixture documentation");
+          setDomainObject(documentation);
+        }));
   }
 
   @Override
@@ -75,25 +98,22 @@ public final class AgentDocumentationView extends DomainObjectView {
     var root = new TreeItem<DomainObject>(rootObject);
     root.setExpanded(true);
     if (rootObject != null) {
-      for (var agent : rootObject.getChildren()) {
-        var agentItem = new TreeItem<>(agent);
-        for (var verb : agent.getChildren()) {
-          var verbItem = new TreeItem<>(verb);
-          // A presentation-only child gives each verb a disclosure control without changing the
-          // service bean shape: root -> agents -> verbs.
-          verbItem
-              .getChildren()
-              .add(new TreeItem<>(AgentDocumentationModel.documentationNode(verb)));
-          agentItem.getChildren().add(verbItem);
-        }
-        root.getChildren().add(agentItem);
+      for (var entry : rootObject.getChildren()) {
+        root.getChildren().add(documentationItem(entry));
       }
     }
     documentationTree.setRoot(root);
+    status.setVisible(root.getChildren().isEmpty());
+    status.setManaged(status.isVisible());
   }
 
-  private static String text(Object value) {
-    return value == null ? "" : String.valueOf(value);
+  private TreeItem<DomainObject> documentationItem(DomainObject entry) {
+    var item = new TreeItem<>(entry);
+    item.getChildren().add(new TreeItem<>(AgentDocumentationModel.documentationNode(entry)));
+    for (var child : entry.getChildren()) {
+      item.getChildren().add(documentationItem(child));
+    }
+    return item;
   }
 
   private Node renderDocumentation(DomainObject documentation) {
@@ -136,32 +156,25 @@ public final class AgentDocumentationView extends DomainObjectView {
       if (empty || item == null) {
         return;
       }
-      switch (text(item.type())) {
-        case AGENT -> {
-          var label = new Label(objectTitle(item));
-          label.getStyleClass().add(Styles.TEXT_BOLD);
-          label.setStyle(COMPACT_STYLE);
-          setGraphic(label);
+      if (DOCUMENTATION.equals(item.type())) {
+        setStyle(LEAF_STYLE);
+        var content = renderDocumentation(item);
+        if (content instanceof Region region) {
+          region.prefWidthProperty().bind(documentationTree.widthProperty().subtract(10));
         }
-        case VERB -> {
-          String syntax = item.get(SYNTAX, String.class);
-          var label = new Label(syntax == null || syntax.isBlank() ? objectTitle(item) : syntax);
-          label.setStyle(COMPACT_STYLE);
-          setGraphic(label);
-        }
-        case DOCUMENTATION -> {
-          // Documentation is always the fourth level from the root. Do not leave the content
-          // indented by the tree hierarchy: it is the leaf's full-width presentation.
-          setStyle(LEAF_STYLE);
-          var content = renderDocumentation(item);
-          if (content instanceof Region region) {
-            region.prefWidthProperty().bind(documentationTree.widthProperty().subtract(10));
-          }
-          setGraphic(content);
-          setPadding(new Insets(3, 5, 8, 2));
-        }
-        default -> setText(objectTitle(item));
+        setGraphic(content);
+        setPadding(new Insets(3, 5, 8, 2));
+        return;
       }
+      var syntax = item.get(SYNTAX, String.class);
+      var label = new Label(syntax == null || syntax.isBlank() ? objectTitle(item) : syntax);
+      label.setStyle(COMPACT_STYLE);
+      if (AGENT.equals(item.type())) label.getStyleClass().add(Styles.TEXT_BOLD);
+      var provenance = item.getList(FixtureDocumentation.SERVICE_IDS, String.class);
+      var tooltip = humanize(item.type()) + " · " + item.get(DomainObject.VERSION, String.class);
+      if (!provenance.isEmpty()) tooltip += "\nResources services: " + String.join(", ", provenance);
+      label.setTooltip(new javafx.scene.control.Tooltip(tooltip));
+      setGraphic(label);
     }
   }
 }

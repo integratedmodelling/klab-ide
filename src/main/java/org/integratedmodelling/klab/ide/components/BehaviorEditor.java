@@ -14,6 +14,7 @@ import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
+import org.integratedmodelling.klab.api.documentation.FixtureDocumentation;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -1374,7 +1375,7 @@ public class BehaviorEditor extends EditorPage<NavigableKActorsBehavior, Object>
                 "-color-accent-fg",
                 "-color-fg-muted",
                 this::toggleAgentDocumentation)
-            .tooltip("Show agent and verb documentation");
+            .tooltip("Show fixture documentation");
     var toolbar = new HBox(agentDocumentationToggle);
     toolbar.setAlignment(Pos.CENTER_RIGHT);
     toolbar.setPadding(new Insets(3, 6, 3, 6));
@@ -1390,6 +1391,9 @@ public class BehaviorEditor extends EditorPage<NavigableKActorsBehavior, Object>
       if (!browsingSplitPane.getItems().contains(agentDocumentationView)) {
         browsingSplitPane.getItems().add(agentDocumentationView);
         browsingSplitPane.setDividerPositions(0.58);
+        agentDocumentationView.load(
+            KlabIDEController.instance().user(),
+            java.util.EnumSet.allOf(FixtureDocumentation.Kind.class));
       }
     } else {
       browsingSplitPane.getItems().remove(agentDocumentationView);

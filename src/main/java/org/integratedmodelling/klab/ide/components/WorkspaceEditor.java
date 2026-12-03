@@ -1696,6 +1696,24 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
         : Theme.getGraphics(asset);
   }
 
+  private boolean showFixtureDocumentation(javafx.stage.Window owner) {
+    var dialog = new Dialog<Void>();
+    dialog.setTitle("Fixture documentation");
+    dialog.initOwner(owner);
+    dialog.initModality(javafx.stage.Modality.NONE);
+    dialog.setResizable(true);
+    var documentation = new AgentDocumentationView();
+    documentation.setPrefSize(540, 460);
+    dialog.getDialogPane().setContent(documentation);
+    dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+    dialog.show();
+    documentation.load(
+        KlabIDEController.instance().user(),
+        java.util.EnumSet.allOf(
+            org.integratedmodelling.klab.api.documentation.FixtureDocumentation.Kind.class));
+    return true;
+  }
+
   @Override
   protected Node createEditor(NavigableAsset asset) {
     if (asset instanceof NavigableKlabDocument<?, ?> document) {
@@ -1778,12 +1796,20 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
               //  open a review
               reviewMode.setTooltip(new Tooltip("Toggle review mode"));
 
-              return List.of(
+              var controls = new java.util.ArrayList<>(List.of(
                   new BarComponent(saveButton, BarSide.LEFT),
                   new BarComponent(reviewMode, BarSide.LEFT),
                   new BarComponent(lineNumbers, BarSide.RIGHT),
                   new BarComponent(minimap, BarSide.RIGHT),
-                  new BarComponent(paired, BarSide.RIGHT));
+                  new BarComponent(paired, BarSide.RIGHT)));
+              if (document instanceof org.integratedmodelling.klab.api.lang.kim.KimNamespace) {
+                var documentation = IconButton.of(
+                    Material2AL.DESCRIPTION, 12, Theme.FOREGROUND_COLOR, Theme.FOREGROUND_COLOR,
+                    () -> showFixtureDocumentation(getScene().getWindow()));
+                documentation.setTooltip(new Tooltip("Show fixture documentation"));
+                controls.add(new BarComponent(documentation, BarSide.RIGHT));
+              }
+              return controls;
             }
 
             @Override
