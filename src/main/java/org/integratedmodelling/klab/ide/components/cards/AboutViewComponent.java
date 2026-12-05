@@ -281,7 +281,12 @@ public class AboutViewComponent extends BaseAssetViewComponent {
     contributorRow.setRowValignment(VPos.CENTER);
     contributorRow.getChildren().add(contributorLabel);
     for (String developer :
-        List.of("Ferdinando Villa", "Enrico Girotto", "Andrea Antonello", "Arnab Moitra")) {
+        List.of(
+            "Ferdinando Villa",
+            "Enrico Girotto",
+            "Andrea Antonello",
+            "Arnab Moitra",
+            "Eric Lumsden")) {
       Label chip = new Label(developer);
       chip.getStyleClass().addAll(Styles.BG_NEUTRAL_SUBTLE, Styles.ROUNDED, Styles.TEXT_SMALL);
       chip.setPadding(new Insets(3, 9, 3, 9));
