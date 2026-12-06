@@ -3,7 +3,7 @@ package org.integratedmodelling.klab.ide.components;
 import atlantafx.base.theme.Styles;
 import java.io.File;
 import java.time.Instant;
-import org.integratedmodelling.klab.resources.ResourceGeometry;
+import org.integratedmodelling.common.knowledge.ResourceGeometry;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -530,8 +530,23 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
       unit.setValue(time == null ? null : time.unit());
       step.setText(time == null ? "" : string(time.step()));
       var extent = ResourceGeometry.footprint(geometry);
-      preview.getChildren().setAll(geometry == null ? new Label("No spatial extent.")
-          : extent == null ? GeometryCard.spatialPreview(geometry) : extentMap(extent));
+      if (extent != null) {
+        preview.getChildren().setAll(extentMap(extent));
+        return;
+      }
+      Node fallback = geometry == null ? new Label("No spatial extent.") : GeometryCard.spatialPreview(geometry);
+      preview.getChildren().setAll(fallback);
+      if (service != null && ResourceGeometry.hasEncodedFootprint(geometry)) {
+        var scope = KlabIDEController.instance().user();
+        CompletableFuture.supplyAsync(() -> service.previewResourceFootprint(geometry, scope))
+            .thenAccept(projected -> {
+              if (projected != null) Platform.runLater(() -> {
+                if (preview.getChildren().contains(fallback)) {
+                  preview.getChildren().setAll(extentMap(projected));
+                }
+              });
+            });
+      }
     };
     Consumer<Geometry> applyGeometry = geometry -> {
       refresh.accept(geometry);
@@ -583,7 +598,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     }
   }
 
-  private static Node extentMap(ResourceGeometry.Footprint extent) {
+  private static Node extentMap(ResourcesService.ResourceFootprint extent) {
     WebView view = new WebView();
     view.setMinHeight(235);
     view.setPrefHeight(235);
