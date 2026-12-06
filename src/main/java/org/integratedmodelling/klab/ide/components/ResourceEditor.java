@@ -3,8 +3,8 @@ package org.integratedmodelling.klab.ide.components;
 import atlantafx.base.theme.Styles;
 import java.io.File;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
+import org.integratedmodelling.klab.resources.ResourceGeometry;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -46,8 +46,8 @@ import org.integratedmodelling.klab.api.configuration.Configuration;
 import org.integratedmodelling.klab.api.data.Metadata;
 import org.integratedmodelling.klab.api.data.Version;
 import org.integratedmodelling.klab.api.geometry.Geometry;
-import org.integratedmodelling.klab.api.geometry.Geometry.Dimension;
-import org.integratedmodelling.klab.api.geometry.impl.GeometryImpl;
+import org.integratedmodelling.klab.api.knowledge.observation.scale.time.Time;
+import javafx.scene.web.WebView;
 import org.integratedmodelling.klab.api.knowledge.Artifact;
 import org.integratedmodelling.klab.api.knowledge.KlabAsset;
 import org.integratedmodelling.klab.api.knowledge.Resource;
@@ -422,7 +422,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
         new ComboBox<>(FXCollections.observableArrayList(Artifact.Type.values()));
     type.setValue(resource.getType());
     type.setMaxWidth(Double.MAX_VALUE);
-    ComboBox<AdapterDescriptor> adapter = adapterSelector();
+    Label adapter = new Label(string(resource.getAdapterType()));
     addRow(identity, 0, "URN *", urn);
     addRow(identity, 1, "Local name", localName);
     addRow(identity, 2, "Version *", version);
@@ -450,13 +450,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
         .addListener(
             (o, a, b) -> {
               resource.setType(b);
-              validateResource();
-            });
-    adapter
-        .valueProperty()
-        .addListener(
-            (o, a, b) -> {
-              resource.setAdapterType(b == null ? null : b.getName());
               validateResource();
             });
     setEditable(identity, canEdit());
@@ -517,69 +510,114 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   }
 
   private Node geometryPage() {
-    VBox content =
-        page(
-            "Geometry and time",
-            "Edit the encoded geometry or the commonly changed temporal extent");
+    VBox content = page("Geometry and time", "Spatial extent and time coverage");
     StackPane preview = new StackPane();
-    Consumer<Geometry> refreshPreview =
-        geometry -> {
-          GeometryCard card = new GeometryCard(geometry, true);
-          card.setMinHeight(280);
-          card.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-          preview.getChildren().setAll(card);
-        };
-    refreshPreview.accept(resource.getGeometry());
-    TextField encoded =
-        field(
-            resource.getGeometry() == null ? "" : resource.getGeometry().encode(),
-            "Geometry encoding");
-    Button apply = new Button("Apply geometry");
+    TextField encoded = field(resource.getGeometry() == null ? "" : resource.getGeometry().encode(), "Geometry encoding");
+    TextField start = field("", "2026-01-01T00:00:00Z");
+    TextField end = field("", "2026-01-02T00:00:00Z");
+    var type = new ComboBox<>(FXCollections.observableArrayList(
+        Time.Type.LOGICAL, Time.Type.PHYSICAL, Time.Type.GRID, Time.Type.REAL));
+    var unit = new ComboBox<>(FXCollections.observableArrayList(Time.Resolution.Type.values()));
+    TextField step = field("", "1");
     Label error = new Label();
+    error.setWrapText(true);
     error.setStyle("-fx-text-fill: -color-danger-fg;");
-    apply.setOnAction(
-        event -> {
-          try {
-            Geometry geometry = Geometry.create(encoded.getText().strip());
-            resource.setGeometry(geometry);
-            error.setText("");
-            refreshPreview.accept(geometry);
-          } catch (RuntimeException failure) {
-            error.setText("Invalid geometry: " + failure.getMessage());
-          }
-          validateResource();
-        });
-    DatePicker start = new DatePicker(temporalDate(resource.getGeometry(), true));
-    DatePicker end = new DatePicker(temporalDate(resource.getGeometry(), false));
-    Button applyTime = new Button("Apply time extent");
-    applyTime.setOnAction(
-        event -> {
-          if (start.getValue() == null
-              || end.getValue() == null
-              || !start.getValue().isBefore(end.getValue())) {
-            error.setText("Choose an end date after the start date");
-            return;
-          }
-          GeometryImpl geometry = (GeometryImpl) Geometry.create(encoded.getText().strip());
-          geometry
-              .withTemporalStart(epoch(start.getValue()))
-              .withTemporalEnd(epoch(end.getValue()));
-          resource.setGeometry(geometry);
-          encoded.setText(geometry.encode());
-          error.setText("");
-          refreshPreview.accept(geometry);
-          validateResource();
-        });
+    Consumer<Geometry> refresh = geometry -> {
+      var time = ResourceGeometry.timeline(geometry);
+      start.setText(time == null || time.start() == null ? "" : Instant.ofEpochMilli(time.start()).toString());
+      end.setText(time == null || time.end() == null ? "" : Instant.ofEpochMilli(time.end()).toString());
+      type.setValue(time == null ? null : time.type());
+      unit.setValue(time == null ? null : time.unit());
+      step.setText(time == null ? "" : string(time.step()));
+      var extent = ResourceGeometry.footprint(geometry);
+      preview.getChildren().setAll(geometry == null ? new Label("No spatial extent.")
+          : extent == null ? GeometryCard.spatialPreview(geometry) : extentMap(extent));
+    };
+    Consumer<Geometry> applyGeometry = geometry -> {
+      refresh.accept(geometry);
+      resource.setGeometry(geometry);
+      encoded.setText(geometry.encode());
+      error.setText("");
+      validateResource();
+    };
+    refresh.accept(resource.getGeometry());
+    Button apply = new Button("Apply geometry");
+    apply.setOnAction(event -> {
+      try {
+        applyGeometry.accept(Geometry.create(encoded.getText().isBlank() ? "X" : encoded.getText().strip()));
+      } catch (RuntimeException invalid) {
+        error.setText(invalid.getMessage());
+      }
+    });
+    Button applyTime = new Button("Apply time changes");
+    applyTime.setOnAction(event -> {
+      try {
+        var geometry = Geometry.create(encoded.getText().isBlank() ? "X" : encoded.getText().strip());
+        applyGeometry.accept(ResourceGeometry.updateTime(geometry, new ResourceGeometry.Timeline(
+            parseTime(start.getText()), parseTime(end.getText()), type.getValue(), unit.getValue(),
+            step.getText().isBlank() ? null : Double.valueOf(step.getText().strip()))));
+      } catch (RuntimeException invalid) {
+        error.setText(invalid.getMessage());
+      }
+    });
     HBox encoding = new HBox(8, encoded, apply);
     HBox.setHgrow(encoded, Priority.ALWAYS);
-    HBox time = new HBox(8, new Label("Start"), start, new Label("End"), end, applyTime);
-    time.setAlignment(Pos.CENTER_LEFT);
-    content
-        .getChildren()
-        .addAll(preview, new Label("Encoded geometry"), encoding, error, new Separator(), time);
-    VBox.setVgrow(preview, Priority.ALWAYS);
+    GridPane time = form();
+    addRow(time, 0, "Time type", type);
+    addRow(time, 1, "Time unit", unit);
+    addRow(time, 2, "Start (UTC)", start);
+    addRow(time, 3, "End (UTC)", end);
+    addRow(time, 4, "Step", step);
+    content.getChildren().addAll(preview, time, applyTime, new Separator(),
+        new Label("Encoded geometry"), encoding, error);
     setEditable(content, canEdit());
     return content;
+  }
+
+  private static Long parseTime(String value) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      return Instant.parse(value.strip()).toEpochMilli();
+    } catch (DateTimeParseException invalid) {
+      throw new IllegalArgumentException("Enter a UTC timestamp such as 2026-01-01T00:00:00Z");
+    }
+  }
+
+  private static Node extentMap(ResourceGeometry.Footprint extent) {
+    WebView view = new WebView();
+    view.setMinHeight(235);
+    view.setPrefHeight(235);
+    view.setMaxHeight(235);
+    view.getEngine().setUserAgent("k.LAB IDE resource geometry (https://integratedmodelling.org)");
+    view.getEngine().loadContent("""
+        <!doctype html><html lang="en"><head><meta charset="utf-8">
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+        <style>html,body,#map{height:100%%;margin:0}body{font:14px sans-serif}</style></head>
+        <body><div id="map" aria-label="Map of the resource's spatial extent">Loading map…</div>
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <script>
+        if (window.L) {
+          const box = document.getElementById('map'); box.textContent = '';
+          const west=%s, south=%s, east=%s, north=%s, cols=%s, rows=%s;
+          const bounds = [[south,west],[north,east]];
+          const map = L.map('map',{zoomControl:false,dragging:false,keyboard:false,touchZoom:false,
+            doubleClickZoom:false,scrollWheelZoom:false,boxZoom:false,zoomAnimation:false,maxZoom:12});
+          map.attributionControl.setPrefix(false);
+          L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{keepBuffer:0,noWrap:true,
+            attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);
+          const color='#2056a9';
+          if (west === east && south === north) L.circleMarker([south,west],{radius:5,color}).addTo(map);
+          else L.rectangle(bounds,{color,weight:2,fillOpacity:0.14}).addTo(map);
+          for (let i=1;i<cols;i++) {let x=west+(east-west)*i/cols;L.polyline([[south,x],[north,x]],{color,weight:1}).addTo(map);}
+          for (let i=1;i<rows;i++) {let y=south+(north-south)*i/rows;L.polyline([[y,west],[y,east]],{color,weight:1}).addTo(map);}
+          const fit=()=>map.invalidateSize().fitBounds(bounds,{padding:[22,22],maxZoom:12,animate:false});
+          fit(); window.addEventListener('resize',fit);
+        } else document.getElementById('map').textContent='The map tiles are unavailable.';
+        </script></body></html>
+        """.formatted(extent.west(), extent.south(), extent.east(), extent.north(),
+        extent.grid() ? Math.min(8, extent.columns() == null ? 5 : extent.columns()) : 0,
+        extent.grid() ? Math.min(8, extent.rows() == null ? 5 : extent.rows()) : 0));
+    return view;
   }
 
   private Node interfacePage() {
@@ -1034,8 +1072,8 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
                     authorityAvailable = available;
                   }
                   if (!available) continue;
-                  var permissions = candidate.capabilities(scope).getPermissions();
-                  if (permissions.contains(CRUDOperation.CREATE)) {
+                  var capabilities = candidate.capabilities(scope);
+                  if (capabilities.isResourcePublicationAllowed()) {
                     if (resourceInfo.isPublished()
                         && Objects.equals(
                             candidate.serviceId(), resourceInfo.getAuthoritativeServiceId())) {
@@ -1053,7 +1091,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
                         continue;
                       }
                     }
-                    targets.add(new PublicationTarget(candidate, editor));
+                    targets.add(new PublicationTarget(candidate, editor || capabilities.getPermissions().contains(CRUDOperation.ADMINISTER)));
                   }
                 } catch (RuntimeException ignored) {
                   // An unreachable service is not a publication target.
@@ -1132,23 +1170,29 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private CompletableFuture<Boolean> publishSelectedResource() {
     validateResourceNow();
     PublicationTarget selected = publicationTarget == null ? null : publicationTarget.getValue();
-    if (!validation.valid()
+    if (service == null || !service.isLocal() || draft || !validation.valid()
         || selected == null
         || !publicationConfirmation.isSelected()
         || !selected.editor() && intendedEditor.getText().isBlank()) {
       refreshPublicationControls();
       return CompletableFuture.completedFuture(false);
     }
-    ResourceImpl submitted = copy(resource);
-    submitted.setServiceId(selected.service().serviceId());
-    if (!selected.editor()) {
-      submitted
-          .getMetadata()
-          .put(ResourcesService.INTENDED_EDITOR_METADATA, intendedEditor.getText().strip());
-    }
+    String sourceUrn = resource.getUrn();
+    String editorName = selected.editor() ? null : intendedEditor.getText().strip();
     AtomicReference<String> authoritativeUrn = new AtomicReference<>();
     return CompletableFuture.supplyAsync(
             () -> {
+              UserScope scope = KlabIDEController.instance().user();
+              Resource stored = service.prepareResourcePublication(sourceUrn, selected.service().serviceName(), scope);
+              if (stored == null) throw new IllegalStateException("The local service could not prepare the saved resource");
+              var validationErrors = stored.getNotifications().stream()
+                  .filter(notice -> notice.getLevel().severity >= Notification.Level.Error.severity)
+                  .map(Notification::getMessage).distinct().toList();
+              if (!validationErrors.isEmpty()) throw new IllegalStateException(String.join(" · ", validationErrors));
+              ResourceImpl submitted = copy(stored);
+              submitted.setHistory(new ArrayList<>());
+              submitted.setServiceId(selected.service().serviceId());
+              if (editorName != null) submitted.getMetadata().put(ResourcesService.INTENDED_EDITOR_METADATA, editorName);
               Collection<ResourceSet> results =
                   selected
                       .service()
@@ -1159,7 +1203,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
               ensureSubmissionSucceeded(results);
               authoritativeUrn.set(authoritativeUrn(results));
               if (!service.markPublished(
-                  resource.getUrn(),
+                  sourceUrn,
                   selected.service().serviceId(),
                   authoritativeUrn.get(),
                   KlabIDEController.instance().user())) {
@@ -1321,6 +1365,11 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private Node workflowsPage() {
     VBox content =
         page("Workflows", "Review and publication workflows associated with this resource");
+    if (service == null || service.isLocal()
+        || !service.capabilities(KlabIDEController.instance().user()).isResourceReviewEnabled()) {
+      content.getChildren().add(new Label("Resource review is available on a certified remote Resources service."));
+      return content;
+    }
     ListView<Flow> flows = new ListView<>();
     Runnable refresh =
         () -> {
@@ -1378,7 +1427,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
       if (participant.getRoles().contains(WorkflowRole.EDITOR)
           || participant.getRoles().contains(WorkflowRole.ADMIN))
         for (Workflow workflow :
-            WorkflowCatalog.latest(workflowUIProvider.availableWorkflows(resource, scope))) {
+            WorkflowCatalog.latest(service.list(Workflow.class, scope))) {
           if (workflow == null
               || !participant.isWorkflowPermitted(workflow)
               || !workflow.admitsAsset(KlabAsset.KnowledgeClass.RESOURCE)) continue;
@@ -1453,34 +1502,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
         .filter(adapter -> Objects.equals(adapter.getName(), resource.getAdapterType()))
         .findFirst()
         .orElse(null);
-  }
-
-  private ComboBox<AdapterDescriptor> adapterSelector() {
-    ComboBox<AdapterDescriptor> ret = new ComboBox<>(FXCollections.observableArrayList(adapters));
-    ret.setCellFactory(ignored -> adapterCell());
-    ret.setButtonCell(adapterCell());
-    ret.setMaxWidth(Double.MAX_VALUE);
-    ret.setValue(selectedAdapter());
-    if (ret.getValue() == null && resource.getAdapterType() != null) {
-      AdapterDescriptor unavailable = new AdapterDescriptor();
-      unavailable.setName(resource.getAdapterType());
-      ret.getItems().addFirst(unavailable);
-      ret.setValue(unavailable);
-    }
-    return ret;
-  }
-
-  private ListCell<AdapterDescriptor> adapterCell() {
-    return new ListCell<>() {
-      @Override
-      protected void updateItem(AdapterDescriptor item, boolean empty) {
-        super.updateItem(item, empty);
-        setText(
-            empty || item == null
-                ? null
-                : item.getName() + (item.getVersion() == null ? "" : "  " + item.getVersion()));
-      }
-    };
   }
 
   private void validateResource() {
@@ -1885,22 +1906,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
 
   private static String string(Object value) {
     return value == null ? "" : value.toString();
-  }
-
-  private static long epoch(LocalDate date) {
-    return date.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();
-  }
-
-  private static LocalDate temporalDate(Geometry geometry, boolean start) {
-    if (geometry == null) return null;
-    Dimension time = geometry.dimension(Dimension.Type.TIME);
-    if (time == null) return null;
-    Object value =
-        time.getParameters()
-            .get(start ? GeometryImpl.PARAMETER_TIME_START : GeometryImpl.PARAMETER_TIME_END);
-    return value instanceof Number number
-        ? Instant.ofEpochMilli(number.longValue()).atZone(ZoneOffset.UTC).toLocalDate()
-        : null;
   }
 
   private void notifyError(String message) {

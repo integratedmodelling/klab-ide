@@ -353,7 +353,8 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
   }
 
   private Node createResourceDialog() {
-    var availableServices = KlabIDEController.instance().user().getServices(ResourcesService.class);
+    var availableServices = KlabIDEController.instance().user().getServices(ResourcesService.class).stream()
+        .filter(ResourcesService::isLocal).toList();
     var dialog = new VBox(8);
     dialog.setPadding(new Insets(6));
     dialog.setStyle("-fx-background-color: -color-neutral-muted;");
@@ -441,7 +442,7 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
                   ? "This adapter imports data: add its primary file before continuing."
                   : "This adapter can be parameterized without a file. Upload is optional and can also be used for documentation or ancillary data.");
           accept.setDisable(
-              service == null
+              service == null || !service.isLocal()
                   || adapter == null
                   || !validUrnPart(originator.getText())
                   || !validUrnPart(namespace.getText())

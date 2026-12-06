@@ -1795,10 +1795,11 @@ public class WorkflowEditor extends BorderPane implements AutoCloseable {
         && flow.getStatus() != Flow.Status.CLOSED
         && state.getStatus() == Flow.StateStatus.OPEN
         && flow.getCurrentStateIds().contains(state.getId())
-        && operation != null
-        && operation
-            != org.integratedmodelling.klab.api.services.resources.workflow.ProposalReview.Operation
-                .SUBMIT
+        && (flow.getAssetType() == KlabAsset.KnowledgeClass.RESOURCE
+            || operation != null
+                && operation
+                    != org.integratedmodelling.klab.api.services.resources.workflow.ProposalReview.Operation
+                        .SUBMIT)
         && schema != null
         && schema.getContributorRoles().contains(WorkflowRole.REVIEWER)
         && participant.getRoles().contains(WorkflowRole.REVIEWER)
