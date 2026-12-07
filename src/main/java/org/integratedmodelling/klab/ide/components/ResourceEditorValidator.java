@@ -34,7 +34,6 @@ public final class ResourceEditorValidator {
     PUBLICATION,
     PERMISSIONS,
     FILES,
-    WORKFLOWS,
     HISTORY
   }
 

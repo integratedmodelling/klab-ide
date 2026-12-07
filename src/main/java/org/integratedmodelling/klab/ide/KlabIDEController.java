@@ -75,7 +75,6 @@ import org.integratedmodelling.klab.api.scope.ContextScope;
 import org.integratedmodelling.klab.api.scope.UserScope;
 import org.integratedmodelling.klab.api.services.*;
 import org.integratedmodelling.klab.api.services.resources.ResourceSet;
-import org.integratedmodelling.klab.api.services.resources.workflow.Workflow;
 import org.integratedmodelling.klab.api.services.runtime.Message;
 import org.integratedmodelling.klab.api.services.runtime.Notification;
 import org.integratedmodelling.klab.api.view.*;
@@ -169,8 +168,6 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
           event.consume();
         }
       };
-  private WorkflowUIProvider workflowProvider;
-  private long lastWorkflowProviderUpdate = 0;
 
   public CLI getCLI() {
     return cli;
@@ -215,33 +212,6 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
       }
     }
     return null;
-  }
-
-  public WorkflowUIProvider getDefaultWorkflowProvider() {
-
-    var delay = System.currentTimeMillis() - lastWorkflowProviderUpdate;
-    if (this.workflowProvider == null || delay > 30000) {
-      this.workflowProvider =
-          new WorkflowUIProvider() {
-            @Override
-            public WorkflowEditor.StageEditor stageEditor(Workflow workflow,
-                org.integratedmodelling.klab.api.services.resources.workflow.Flow flow,
-                org.integratedmodelling.klab.api.services.resources.workflow.Flow.State state,
-                Workflow.StateSchema schema, boolean readOnly, Runnable validationChanged) {
-              var review = org.integratedmodelling.klab.ide.components.ReviewStageEditor.create(
-                  workflow, flow, state, user().getService(ResourcesService.class).getUrl());
-              if (review != null) return review;
-              return ProposalStageEditor.create(workflow, flow, state, schema, readOnly, validationChanged);
-            }
-
-            @Override
-            public List<Workflow> availableWorkflows(KlabAsset asset, UserScope scope) {
-              var ret = scope.getService(ResourcesService.class).list(Workflow.class, scope);
-              return org.integratedmodelling.klab.ide.components.WorkflowCatalog.latest(ret);
-            }
-          };
-    }
-    return this.workflowProvider;
   }
 
   /** The "circled" (current) view in the main area. */

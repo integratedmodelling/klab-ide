@@ -49,7 +49,6 @@ class WorkspaceOpeningTest {
     project.setUrn("imod");
     var workspace = new WorkspaceImpl(); workspace.setUrn("local"); workspace.setProjects(List.of(project));
     when(service.retrieve("local", Workspace.class, user)).thenReturn(workspace);
-    when(service.getFlows(true, user)).thenReturn(List.of());
     var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
     var caller = Thread.currentThread();
     when(service.isLocal()).thenReturn(true);
@@ -66,6 +65,7 @@ class WorkspaceOpeningTest {
       release.countDown(); var deliver = ui.poll(5, TimeUnit.SECONDS); assertNotNull(deliver); deliver.run();
       assertEquals(Set.of("imod"), results.getFirst().access().lockedProjects());
       assertEquals("local", results.getFirst().workspace().getUrn());
+      verify(service).getFlows(false, user);
     } finally { release.countDown(); }
   }
 
@@ -79,7 +79,6 @@ class WorkspaceOpeningTest {
 
   @Test void cancelledWorkspaceAccessDoesNotStartMoreProjectLocksOrUnlockExistingScopeLocks() {
     var service = mock(ResourcesService.class); var user = mock(UserScope.class); var closed = new AtomicBoolean();
-    when(service.getFlows(true, user)).thenReturn(List.of());
     when(service.isLocal()).thenReturn(true);
     when(service.projectEditingLock(new ProjectLockRequest("local", "a", ProjectLockAction.ACQUIRE), user)).thenAnswer(call -> { closed.set(true); return OWNED; });
     var access = WorkspaceOpening.access(service, "local", List.of("a", "b"), user, closed::get);
@@ -91,14 +90,13 @@ class WorkspaceOpeningTest {
     verifyNoInteractions(service);
   }
 
-  @Test void optionalFlowFailureAndOneProjectFailureDoNotPreventOtherProjectsOpening() {
+  @Test void oneProjectFailureDoesNotPreventOtherProjectsOpening() {
     var service = mock(ResourcesService.class); var user = mock(UserScope.class);
-    when(service.getFlows(true, user)).thenThrow(new IllegalStateException("Offline workflow provider"));
     when(service.isLocal()).thenReturn(true);
     when(service.projectEditingLock(new ProjectLockRequest("local", "a", ProjectLockAction.ACQUIRE), user)).thenThrow(new IllegalStateException("Locked elsewhere"));
     when(service.projectEditingLock(new ProjectLockRequest("local", "b", ProjectLockAction.ACQUIRE), user)).thenReturn(OWNED);
     var access = WorkspaceOpening.access(service, "local", List.of("a", "b"), user, () -> false);
-    assertEquals(Set.of("b"), access.lockedProjects()); assertTrue(access.flows().isEmpty());
+    assertEquals(Set.of("b"), access.lockedProjects());
     assertEquals(1, access.failures().size()); assertTrue(access.failures().getFirst().contains("Locked elsewhere"));
   }
 

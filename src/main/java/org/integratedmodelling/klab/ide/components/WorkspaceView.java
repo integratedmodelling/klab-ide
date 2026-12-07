@@ -55,7 +55,6 @@ public class WorkspaceView extends BrowsablePage<WorkspaceEditor, NavigableWorks
   private final Map<String, WorkspaceEditor> openEditors = new HashMap<>();
   private final AsyncOpen<String, WorkspaceOpening.Prepared> opening = new AsyncOpen<>();
   private volatile long openingEpoch;
-  //  private WorkflowUIProvider workflowUIProvider = WorkflowUIProvider.NONE;
   private List<Node> components = new ArrayList<>();
   private Node workspaceDialog;
   private boolean catalogLoading;
@@ -109,15 +108,6 @@ public class WorkspaceView extends BrowsablePage<WorkspaceEditor, NavigableWorks
         .sorted(Comparator.comparing(service -> !Utils.URLs.isLocalHost(service.getUrl())))
         .toList();
   }
-
-  //  /** Install workflow discovery and specialized stage editors for all current and future tabs.
-  // */
-  //  public void setWorkflowUIProvider(WorkflowUIProvider workflowUIProvider) {
-  //    this.workflowUIProvider =
-  //        workflowUIProvider == null ? WorkflowUIProvider.NONE : workflowUIProvider;
-  //    openEditors.values().forEach(editor ->
-  // editor.setWorkflowUIProvider(this.workflowUIProvider));
-  //  }
 
   public List<ResourceInfo> getWorkspaceList() {
     return workspacesByService.values().stream()
@@ -415,8 +405,7 @@ public class WorkspaceView extends BrowsablePage<WorkspaceEditor, NavigableWorks
                     new WorkspaceEditor(
                         service,
                         prepared,
-                        this,
-                        KlabIDEController.instance().getDefaultWorkflowProvider());
+                        this);
                 openEditors.put(urn, newEditor);
                 addEditor(
                     newEditor,

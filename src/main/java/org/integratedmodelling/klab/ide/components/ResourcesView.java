@@ -65,7 +65,6 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
   private List<String> batchServiceSignature = List.of();
   private Task<List<BatchResourceInput.AdapterOption>> batchAdapterTask;
   private boolean batchAdaptersLoaded;
-  private WorkflowUIProvider workflowUIProvider = WorkflowUIProvider.NONE;
 
   public ResourcesView() {
     super(
@@ -104,11 +103,6 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
         batchInput = null;
       }
     }
-  }
-
-  public void setWorkflowUIProvider(WorkflowUIProvider provider) {
-    workflowUIProvider = provider == null ? WorkflowUIProvider.NONE : provider;
-    openEditors.values().forEach(editor -> editor.setWorkflowUIProvider(workflowUIProvider));
   }
 
   @Override
@@ -839,7 +833,7 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
       selectEditor(openEditors.get(key));
       return;
     }
-    var editor = new ResourceEditor(service, resource, resourceInfo, draft, workflowUIProvider);
+    var editor = new ResourceEditor(service, resource, resourceInfo, draft);
     openEditors.put(key, editor);
     editor.setOnSaved(
         stored -> {

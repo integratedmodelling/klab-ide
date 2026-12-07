@@ -37,10 +37,6 @@ import org.integratedmodelling.klab.api.services.RuntimeService;
 import org.integratedmodelling.klab.api.services.resources.AuthoringSource;
 import org.integratedmodelling.klab.api.services.resources.ResourceInfo;
 import org.integratedmodelling.klab.api.services.resources.ResourceSet;
-import org.integratedmodelling.klab.api.services.resources.workflow.Flow;
-import org.integratedmodelling.klab.api.services.resources.workflow.Workflow;
-import org.integratedmodelling.klab.api.services.resources.workflow.WorkflowParticipant;
-import org.integratedmodelling.klab.api.services.resources.workflow.WorkflowRole;
 import org.integratedmodelling.klab.api.services.runtime.Notification;
 import org.integratedmodelling.klab.api.view.modeler.navigation.NavigableAsset;
 import org.integratedmodelling.klab.api.view.modeler.navigation.NavigableDocument;
@@ -73,10 +69,9 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
   private final ResourcesService service;
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AsyncOpen<MonacoEditorView, Boolean> lspOpening = new AsyncOpen<>();
-  private final AsyncOpen<String, List<Flow>> pairedWorkflowOpening = new AsyncOpen<>();
   private NavigableWorkspace workspace;
   private final WorkspaceView view;
-  private WorkflowUIProvider workflowUIProvider;
+  private final Map<WorkspaceOpening.WorkflowTarget, List<String>> workflowIds;
   private TreeItem<NavigableAsset> root;
   private ProgressBar progressBar;
   private TreeView<NavigableAsset> treeView;
@@ -85,14 +80,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
   // independently so validation/metadata updates cannot look like external content changes.
   private final Map<Node, String> editorSources = new IdentityHashMap<>();
   private final Map<Node, Integer> editorCursorOffsets = new IdentityHashMap<>();
-  private final Map<String, WorkflowEditor> workflowEditors = new HashMap<>();
-  private final Map<String, WorkflowOpening> workflowOpenings = new HashMap<>();
-  private final Map<String, Runnable> workflowOpeningCallbacks = new HashMap<>();
-  private final Map<MonacoEditorView, Runnable> pairedReviewRefresh = new IdentityHashMap<>();
-  private final Map<MonacoEditorView, Flow.State> pairedReviewStages = new IdentityHashMap<>();
-  private final Map<String, IconButton> pairButtons = new HashMap<>();
   private final Map<String, IconButton> reviewButtons = new HashMap<>();
-  private final Set<String> assetsWithFlows = new HashSet<>();
   private final Map<String, String> pendingGitCredentials = new HashMap<>();
   private final Map<String, WorkspaceSemanticValidation.Update> semanticUpdates = new HashMap<>();
   private final Map<String, Label> semanticStatusLabels = new HashMap<>();
@@ -126,27 +114,17 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
   private final Map<String, Deque<String>> pendingSavedSources = new HashMap<>();
 
   public WorkspaceEditor(ResourcesService service, ResourceInfo resourceInfo, WorkspaceView view) {
-    this(service, resourceInfo, view, WorkflowUIProvider.NONE);
-  }
-
-  public WorkspaceEditor(
-      ResourcesService service,
-      ResourceInfo resourceInfo,
-      WorkspaceView view,
-      WorkflowUIProvider workflowUIProvider) {
     this(
         service,
         WorkspaceOpening.prepare(
             service, resourceInfo.getUrn(), KlabIDEController.instance().user(), () -> false),
-        view,
-        workflowUIProvider);
+        view);
   }
 
   WorkspaceEditor(
       ResourcesService service,
       WorkspaceOpening.Prepared prepared,
-      WorkspaceView view,
-      WorkflowUIProvider workflowUIProvider) {
+      WorkspaceView view) {
     super(prepared.workspace());
 
     // this must strictly be the service that provides the asset
@@ -154,8 +132,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
 
     this.service = service;
     this.view = view;
-    this.workflowUIProvider =
-        workflowUIProvider == null ? WorkflowUIProvider.NONE : workflowUIProvider;
     this.workspace = getEditedAsset();
     // Record the supplied saved sources before any asynchronous workspace-change event or
     // scene attachment. Visibility must not be the first source observation.
@@ -177,7 +153,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
               }
             });
     var access = prepared.access();
-    assetsWithFlows.addAll(access.flows());
+    workflowIds = access.workflowIds();
     workspace
         .getProjects()
         .forEach(
@@ -193,115 +169,25 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
                 KlabIDEController.instance().handleNotification(Notification.warning(message)));
   }
 
-  public void setWorkflowUIProvider(WorkflowUIProvider workflowUIProvider) {
-    this.workflowUIProvider =
-        workflowUIProvider == null ? WorkflowUIProvider.NONE : workflowUIProvider;
+  private List<String> workflows(NavigableAsset asset) {
+    return workflowIds.getOrDefault(new WorkspaceOpening.WorkflowTarget(assetType(asset), asset.getUrn()), List.of());
   }
 
-  private void setupWorkflowMenu(ContextMenu contextMenu, NavigableAsset asset) {
-    var scope = KlabIDEController.instance().user();
-    var loading = new MenuItem("Loading workflows...");
-    loading.setDisable(true);
-    contextMenu.getItems().add(loading);
-    record Catalog(List<Workflow> workflows, List<Flow> flows) {}
-    var loader = new AsyncLoad<Catalog>();
-    contextMenu.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> loader.invalidate());
-    loader.load(() -> new Catalog(
-        WorkflowCatalog.latest(workflowUIProvider.availableWorkflows(asset, scope)),
-        service.getFlows(true, scope).stream()
-            .filter(flow -> Objects.equals(asset.getUrn(), flow.getAssetUrn())).toList()), catalog -> {
-      if (closed.get()) return;
-      contextMenu.getItems().remove(loading);
-      populateWorkflowMenu(contextMenu, asset, catalog.workflows(), catalog.flows());
-    }, error -> {
-      if (closed.get()) return;
-      loading.setText("Could not load workflows. Close this menu and retry.");
-      KlabIDEController.instance().handleNotification(Notification.error(error));
+  private void addWorkflowLink(ContextMenu menu, NavigableAsset asset) {
+    var ids = workflows(asset);
+    if (ids.isEmpty() || service.getUrl() == null) return;
+    var item = new MenuItem("Open workflows in Resources");
+    item.setOnAction(event -> {
+      var base = service.getUrl().toExternalForm().replaceFirst("/+$", "");
+      var target = ids.size() == 1
+          ? "flow=" + java.net.URLEncoder.encode(ids.getFirst(), java.nio.charset.StandardCharsets.UTF_8)
+          : "asset=" + java.net.URLEncoder.encode(asset.getUrn(), java.nio.charset.StandardCharsets.UTF_8)
+              + "&assetType=" + assetType(asset).name();
+      org.integratedmodelling.klab.ide.KlabIDEApplication.instance().getHostServices()
+          .showDocument(base + "/ui/workflows?" + target);
     });
-  }
-
-  private void populateWorkflowMenu(ContextMenu contextMenu, NavigableAsset asset,
-      List<Workflow> workflows, List<Flow> flows) {
-    var scope = KlabIDEController.instance().user();
-    var participant = WorkflowParticipant.from(scope);
-    var workflowMenus = new ArrayList<Menu>();
-
-    if (participant.getRoles().contains(WorkflowRole.EDITOR)
-        || participant.getRoles().contains(WorkflowRole.ADMIN)) {
-      var start = new Menu("Start workflow");
-      workflows.stream()
-          .filter(Objects::nonNull)
-          .filter(participant::isWorkflowPermitted)
-          .filter(workflow -> workflow.admitsAsset(assetType(asset)))
-          .sorted(Comparator.comparing(WorkspaceEditor::workflowName))
-          .forEach(
-              workflow -> {
-                var item = new MenuItem(workflowName(workflow));
-                item.setOnAction(event -> startWorkflow(asset, workflow));
-                start.getItems().add(item);
-              });
-      if (!start.getItems().isEmpty()) workflowMenus.add(start);
-    }
-
-    addFlowSubmenu(workflowMenus, "Open flows", flows, Flow.Status.ACTIVE);
-    addFlowSubmenu(workflowMenus, "Closed flows", flows, Flow.Status.CLOSED);
-    if (!workflowMenus.isEmpty()) {
-      if (!contextMenu.getItems().isEmpty()) contextMenu.getItems().add(new SeparatorMenuItem());
-      contextMenu.getItems().addAll(workflowMenus);
-    }
-  }
-
-  private void addFlowSubmenu(
-      List<Menu> workflowMenus, String title, List<Flow> flows, Flow.Status status) {
-    var submenu = new Menu(title);
-    flows.stream()
-        .filter(flow -> flow.getStatus() == status)
-        .sorted(
-            Comparator.comparing(
-                Flow::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
-        .forEach(
-            flow -> {
-              // Menu labels must not fetch every pinned definition on the JavaFX thread.
-              var name = flow.getWorkflowId() + " " + Objects.toString(flow.getWorkflowVersion(), "");
-              var item = new MenuItem(name + " — " + shortFlowId(flow));
-              item.setOnAction(event -> openWorkflow(flow, null));
-              submenu.getItems().add(item);
-            });
-    if (!submenu.getItems().isEmpty()) workflowMenus.add(submenu);
-  }
-
-  private void startWorkflow(NavigableAsset asset, Workflow workflow) {
-    try {
-      var participant = WorkflowParticipant.from(KlabIDEController.instance().user());
-      if (!participant.isWorkflowPermitted(workflow)) {
-        throw new IllegalStateException("Workflow is not permitted: " + workflowName(workflow));
-      }
-      var assetType = assetType(asset);
-      if (!workflow.admitsAsset(assetType)) {
-        throw new IllegalStateException(
-            "Workflow " + workflowName(workflow) + " does not admit " + assetType + " assets");
-      }
-      var initialTransition =
-          workflow.getTransitions().values().stream()
-              .filter(transition -> transition.getSourceStates().contains(Workflow.INIT))
-              .filter(transition -> participant.hasAnyRole(transition.getRoles()))
-              .findFirst()
-              .orElseThrow(
-                  () ->
-                      new IllegalStateException(
-                          "No permitted initial stage for " + workflowName(workflow)));
-      var initial = Flow.State.create();
-      initial.setSchemaId(initialTransition.getTargetState());
-      initial.setAssetUrn(asset.getUrn());
-      initial.setAssetType(assetType);
-      initial.setOwner(participant.getIdentity());
-      initial.getAssignees().add(participant.getIdentity());
-      var flow =
-          workflowUIProvider.draftFlow(workflow, initial, KlabIDEController.instance().user());
-      openWorkflow(flow, workflow);
-    } catch (Throwable error) {
-      KlabIDEController.instance().handleNotification(Notification.error(error));
-    }
+    if (!menu.getItems().isEmpty()) menu.getItems().add(new SeparatorMenuItem());
+    menu.getItems().add(item);
   }
 
   private static KlabAsset.KnowledgeClass assetType(NavigableAsset asset) {
@@ -313,198 +199,8 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
     }
   }
 
-  private void openWorkflow(Flow flow, Workflow knownWorkflow) {
-    openWorkflow(flow, knownWorkflow, null);
-  }
-
-  private void openWorkflow(Flow flow, Workflow knownWorkflow, Runnable opened) {
-    if (flow == null || closed.get()) return;
-    var editorKey = "workflow:" + flow.getId();
-    var existingKey = workflowEditors.entrySet().stream()
-        .filter(entry -> Objects.equals(entry.getValue().getFlow().getId(), flow.getId()))
-        .map(Map.Entry::getKey).findFirst().orElse(null);
-    if (existingKey != null || workflowOpenings.containsKey(editorKey)) {
-      restorePairedEditors();
-      selectAuxiliaryEditor(existingKey == null ? editorKey : existingKey);
-      if (opened != null) {
-        if (existingKey != null) opened.run();
-        else workflowOpeningCallbacks.put(editorKey, opened);
-      }
-      return;
-    }
-    if (knownWorkflow == null) {
-      var scope = KlabIDEController.instance().user();
-      var opening = new WorkflowOpening(() -> closeAuxiliaryEditor(editorKey));
-      workflowOpenings.put(editorKey, opening);
-      if (opened != null) workflowOpeningCallbacks.put(editorKey, opened);
-      showAuxiliaryEditor(editorKey, "Opening workflow...", opening);
-      opening.start(() -> service.getWorkflow(
-          org.integratedmodelling.klab.api.services.resources.workflow.WorkflowUrns.workflow(
-              flow.getWorkflowId(), flow.getWorkflowVersion()), scope), workflow -> {
-        if (closed.get() || workflowOpenings.get(editorKey) != opening) return;
-        installWorkflowEditor(flow, workflow, workflowOpeningCallbacks.get(editorKey));
-        workflowOpenings.remove(editorKey);
-        workflowOpeningCallbacks.remove(editorKey);
-      });
-      return;
-    }
-    try {
-      installWorkflowEditor(flow, knownWorkflow, opened);
-    } catch (Throwable error) {
-      KlabIDEController.instance().handleNotification(Notification.error(error));
-    }
-  }
-
-  private void installWorkflowEditor(Flow flow, Workflow workflow, Runnable opened) {
-    var editorKey = "workflow:" + flow.getId();
-      var editor =
-          new WorkflowEditor(
-              service,
-              KlabIDEController.instance().user(),
-              workflow,
-              flow,
-              workflowUIProvider::stageEditor,
-              () -> closeAuxiliaryEditor(editorKey),
-              initialized -> {
-                assetsWithFlows.add(initialized.getAssetUrn());
-                if (treeView != null) treeView.refresh();
-              },
-              deleted -> {
-                // A tab opened as a draft keeps its original auxiliary key after initialization.
-                // If the same persisted flow was opened again, remove every stale view of it.
-                var deletedViews = workflowEditors.entrySet().stream()
-                    .filter(entry -> Objects.equals(entry.getValue().getFlow().getId(), deleted.getId()))
-                    .map(Map.Entry::getKey).toList();
-                deletedViews.forEach(this::closeAuxiliaryEditor);
-                try {
-                  boolean anotherFlow =
-                      service.getFlows(true, KlabIDEController.instance().user()).stream()
-                          .anyMatch(
-                              candidate ->
-                                  Objects.equals(deleted.getAssetUrn(), candidate.getAssetUrn()));
-                  if (!anotherFlow) assetsWithFlows.remove(deleted.getAssetUrn());
-                } catch (RuntimeException ignored) {
-                  // The deletion succeeded; refresh the indicator on the next service-backed view.
-                }
-                refreshPairButton(deleted.getAssetUrn());
-                if (treeView != null) treeView.refresh();
-              });
-      workflowEditors.put(editorKey, editor);
-      var node = findNodeContaining(flow.getAssetUrn(), flow.getAssetType());
-      if (node != null && node.getValue() instanceof NavigableKlabDocument<?, ?> document) {
-        editor.configureSideBySide(() -> toggleWorkflowPair(document, editorKey, false));
-        refreshPairButton(document.getUrn());
-      }
-      showAuxiliaryEditor(editorKey, workflowName(workflow) + " — workflow", editor);
-      if (opened != null) opened.run();
-  }
-
-  private boolean toggleWorkflowPair(
-      NavigableKlabDocument<?, ?> document, String key, boolean fromDocument) {
-    edit(document);
-    var editor = (MonacoEditorView) getEditor(document);
-    var workflowEditor = workflowEditors.get(key);
-    if (workflowEditor == null) return false;
-    boolean paired =
-        togglePairedEditors(
-            document,
-            key,
-            fromDocument,
-            () -> {
-              pairButtons.values().forEach(button -> button.setToggled(false));
-              workflowEditors.values().forEach(value -> value.setSideBySide(false));
-              editor.setOnReviewMarkerClicked(null);
-              editor.setOnReviewMarginDoubleClicked(null);
-              editor.clearReviewMarkers();
-              pairedReviewRefresh.remove(editor);
-              pairedReviewStages.remove(editor);
-              workflowEditor.setOnStageLoaded(null);
-            });
-    if (paired) {
-      editor.setReviewMode(true);
-      var review = reviewButtons.get(document.getUrn());
-      if (review != null) review.setToggled(true);
-      editor.setOnReviewMarkerClicked(workflowEditor::reviewMarkerClicked);
-      editor.setOnReviewMarginDoubleClicked(workflowEditor::reviewCommentRequested);
-      workflowEditor.setOnStageLoaded(
-          state -> {
-            pairedReviewStages.put(editor, state);
-            Runnable refresh =
-                () -> {
-                  if (pairedReviewStages.get(editor) != state) return;
-                  var markers =
-                      ProposalLexicalMarkers.markers(
-                          state.getId(),
-                          state.getProposalReview(),
-                          document.getSourceCode(),
-                          editor.getText(),
-                          ProposalLexicalMarkers.declarationOffsets(document));
-                  var stages = new LinkedHashMap<String, String>();
-                  markers.forEach(marker -> stages.put(marker.id(), state.getId()));
-                  workflowEditor.setReviewMarkerStages(stages);
-                  editor.setReviewMarkers(markers);
-                };
-            pairedReviewRefresh.put(editor, refresh);
-            refresh.run();
-            editor.runAfterEditorRendered(refresh);
-          });
-    }
-    workflowEditor.setSideBySide(paired);
-    var button = pairButtons.get(document.getUrn());
-    if (button != null) button.setToggled(paired);
-    return paired;
-  }
-
-  private boolean pairDocument(NavigableKlabDocument<?, ?> document) {
-    var existing =
-        workflowEditors.entrySet().stream()
-            .filter(
-                entry ->
-                    Objects.equals(document.getUrn(), entry.getValue().getFlow().getAssetUrn()))
-            .findFirst();
-    if (existing.isPresent()) return toggleWorkflowPair(document, existing.get().getKey(), true);
-    if (pairedWorkflowOpening.pendingKeys().contains(document.getUrn())) return false;
-    var scope = KlabIDEController.instance().user();
-    var loading = new MenuItem("Loading workflows...");
-    loading.setDisable(true);
-    var menu = new ContextMenu(loading);
-    menu.setOnHidden(event -> pairedWorkflowOpening.cancel(document.getUrn()));
-    menu.show(pairButtons.get(document.getUrn()), javafx.geometry.Side.BOTTOM, 0, 0);
-    pairedWorkflowOpening.open(document.getUrn(),
-        () -> service.getFlows(true, scope).stream()
-            .filter(flow -> Objects.equals(document.getUrn(), flow.getAssetUrn())).toList(),
-        () -> !closed.get(), flows -> {
-          if (flows.isEmpty()) { loading.setText("No saved workflows for this document"); return; }
-          if (flows.size() == 1) {
-            menu.hide();
-            var flow = flows.getFirst();
-            openWorkflow(flow, null, () -> toggleWorkflowPair(document, "workflow:" + flow.getId(), true));
-            return;
-          }
-          menu.getItems().clear();
-          for (var flow : flows) {
-            var item = new MenuItem(flow.getWorkflowId() + " - " + shortFlowId(flow));
-            item.setOnAction(event -> openWorkflow(flow, null,
-                () -> toggleWorkflowPair(document, "workflow:" + flow.getId(), true)));
-            menu.getItems().add(item);
-          }
-        }, error -> {
-          loading.setText("Could not load workflows. Close this menu and retry.");
-          KlabIDEController.instance().handleNotification(Notification.error(error));
-        }, () -> {});
-    return false;
-  }
-
   @Override
   protected void disposeAuxiliaryEditor(Node editor) {
-    if (editor instanceof WorkflowOpening opening) {
-      workflowOpenings.entrySet().removeIf(entry -> {
-        if (entry.getValue() != opening) return false;
-        workflowOpeningCallbacks.remove(entry.getKey());
-        return true;
-      });
-      opening.close();
-    }
     if (editor instanceof ProjectMaterialBrowser browser) {
       materialBrowsers.values().removeIf(value -> value == browser);
       browser.close();
@@ -517,36 +213,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
       projectSettingsEditors.values().removeIf(value -> value == settingsEditor);
       settingsEditor.close();
     }
-    if (editor instanceof WorkflowEditor workflowEditor) {
-      workflowEditors.values().removeIf(value -> value == workflowEditor);
-      refreshPairButton(workflowEditor.getFlow().getAssetUrn());
-      workflowEditor.close();
-    }
-  }
-
-  private boolean hasLinkedWorkflow(String assetUrn) {
-    return assetsWithFlows.contains(assetUrn)
-        || workflowEditors.values().stream()
-            .anyMatch(editor -> Objects.equals(assetUrn, editor.getFlow().getAssetUrn()));
-  }
-
-  /** Recompute availability after a draft is opened, cancelled, or closed. */
-  private void refreshPairButton(String assetUrn) {
-    var button = pairButtons.get(assetUrn);
-    if (button == null) return;
-    boolean available = hasLinkedWorkflow(assetUrn);
-    button.setVisible(available);
-    button.setManaged(available);
-    if (!available) button.setToggled(false);
-  }
-
-  private static String workflowName(Workflow workflow) {
-    return WorkflowCatalog.label(workflow);
-  }
-
-  private static String shortFlowId(Flow flow) {
-    var id = flow.getId();
-    return id == null || id.length() <= 8 ? String.valueOf(id) : id.substring(0, 8);
   }
 
   @Override
@@ -1510,7 +1176,8 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
       icon.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
       icon.setTextOverrun(OverrunStyle.CLIP);
       flowDot.setStyle("-fx-text-fill: -color-accent-fg; -fx-font-size: 12px;");
-      flowDot.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+      flowDot.setTooltip(new Tooltip("Open workflows are available for this asset"));
+      flowDot.setAccessibleText("Open workflows available");
       spinner.setMinSize(12, 12);
       spinner.setPrefSize(12, 12);
       spinner.setMaxSize(12, 12);
@@ -1609,7 +1276,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
           icon.setFont(appearance.getFont());
         icon.setStyle(appearance.getStyle());
         if (appearance.getStyle().isEmpty()) icon.setTextFill(appearance.getTextFill());
-        flowDot.setVisible(editor.assetsWithFlows.contains(asset.getUrn()));
+        flowDot.setVisible(!editor.workflows(asset).isEmpty());
         updateValidationDecoration(asset);
         // VirtualFlow may call updateItem during CSS/measurement. Keep the same controls
         // and skins: replacing them here repeatedly creates unstyled, unmeasured graphics.
@@ -1627,7 +1294,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
                 }
                 default -> {}
               }
-              editor.setupWorkflowMenu(contextMenu, asset);
+              editor.addWorkflowLink(contextMenu, asset);
               if (!contextMenu.getItems().isEmpty()) {
                 contextMenu.show(this, event.getScreenX(), event.getScreenY());
               }
@@ -1655,8 +1322,8 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
       } else {
         spinner.setVisible(false);
         badge.setVisible(false);
-        flowDot.setVisible(false);
         setText(null);
+        flowDot.setVisible(false);
         setGraphic(null);
         setTooltip(null);
         setStyle(null);
@@ -1772,25 +1439,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
                       });
 
               reviewButtons.put(document.getUrn(), reviewMode);
-              var paired =
-                  IconButton.toggle(
-                      BootstrapIcons.LAYOUT_SPLIT,
-                      12,
-                      () -> {
-                        try {
-                          boolean enabled = pairDocument(document);
-                          pairButtons.get(document.getUrn()).setToggled(enabled);
-                          return enabled;
-                        } catch (RuntimeException error) {
-                          pairButtons.get(document.getUrn()).setToggled(false);
-                          throw error;
-                        }
-                      });
-              paired.setTooltip(new Tooltip("Side-to-side workflow review"));
-              paired.setAccessibleText("Side-to-side workflow review");
-              paired.setVisible(hasLinkedWorkflow(document.getUrn()));
-              paired.setManaged(paired.isVisible());
-              pairButtons.put(document.getUrn(), paired);
               reviewMode.setToggled(this.isReviewMode());
               // TODO enable only if the doc has some public flow or if user can
               //  open a review
@@ -1800,8 +1448,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
                   new BarComponent(saveButton, BarSide.LEFT),
                   new BarComponent(reviewMode, BarSide.LEFT),
                   new BarComponent(lineNumbers, BarSide.RIGHT),
-                  new BarComponent(minimap, BarSide.RIGHT),
-                  new BarComponent(paired, BarSide.RIGHT)));
+                  new BarComponent(minimap, BarSide.RIGHT)));
               if (document instanceof org.integratedmodelling.klab.api.lang.kim.KimNamespace) {
                 var documentation = IconButton.of(
                     Material2AL.DESCRIPTION, 12, Theme.FOREGROUND_COLOR, Theme.FOREGROUND_COLOR,
@@ -1858,7 +1505,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
                 () -> {
                   saveButton.setDisable(!dirty || project == null || !project.isLocked());
                   if (dirty) ret.clearReviewMarkers();
-                  else if (pairedReviewRefresh.containsKey(ret)) pairedReviewRefresh.get(ret).run();
                   if (!(document instanceof org.integratedmodelling.klab.api.lang.kim.KimNamespace
                       || document
                           instanceof org.integratedmodelling.klab.api.lang.kim.KimOntology)) {
@@ -1921,13 +1567,10 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
       authorityNotifications.remove(monaco);
       authoritySources.remove(monaco);
       authorityDocuments.remove(monaco);
-      pairedReviewRefresh.remove(monaco);
-      pairedReviewStages.remove(monaco);
       monaco.clearReviewMarkers();
     }
     if (asset instanceof KlabDocument<?> document)
       semanticStatusLabels.remove(WorkspaceSemanticValidation.key(document));
-    pairButtons.remove(asset.getUrn());
     reviewButtons.remove(asset.getUrn());
     var session = lspSessions.remove(editor);
     if (session != null) {
@@ -1987,10 +1630,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
     lockExpiry.values().forEach(javafx.animation.PauseTransition::stop);
     lockExpiry.clear();
     lspOpening.cancelAll();
-    pairedWorkflowOpening.cancelAll();
-    workflowOpenings.values().forEach(WorkflowOpening::close);
-    workflowOpenings.clear();
-    workflowOpeningCallbacks.clear();
     validationCommands.shutdown(); // Finish already accepted saves; do not discard source writes.
     materialBrowsers.values().forEach(ProjectMaterialBrowser::close);
     if (diagnosticReasoner != null)
@@ -2123,7 +1762,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
   public boolean toggleReviewMode(NavigableKlabDocument<?, ?> document, MonacoEditorView editor) {
     var ret = !editor.isReviewMode();
     editor.setReviewMode(ret);
-    if (pairedReviewRefresh.containsKey(editor)) pairedReviewRefresh.get(editor).run();
     return ret;
   }
 
@@ -2597,7 +2235,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
       if (status != null) status.setText("Saved · validation out of date");
       return;
     }
-    if (pairedReviewRefresh.containsKey(editor)) pairedReviewRefresh.get(editor).run();
     String key = WorkspaceSemanticValidation.key(document);
     var update = semanticUpdates.get(key);
     var label = semanticStatusLabels.get(key);

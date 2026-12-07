@@ -333,11 +333,6 @@ public abstract class EditorPage<A, T> extends BorderPane implements DigitalTwin
     if (tab == null) {
       tab = new Tab(title, editor);
       var newTab = tab;
-      tab.setOnCloseRequest(event -> {
-        var content = pairedContents.getOrDefault(newTab, newTab.getContent());
-        if (content instanceof org.integratedmodelling.klab.ide.components.WorkflowEditor workflow
-            && !workflow.requestClose()) event.consume();
-      });
       tab.setOnClosed(event -> {
         restorePairedEditors();
         auxiliaryEditors.remove(key, newTab);

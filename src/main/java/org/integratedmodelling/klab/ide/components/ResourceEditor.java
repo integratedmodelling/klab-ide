@@ -58,8 +58,6 @@ import org.integratedmodelling.klab.api.services.resources.ResourceSet;
 import org.integratedmodelling.klab.api.services.resources.adapters.Adapter;
 import org.integratedmodelling.klab.api.services.resources.impl.AttributeImpl;
 import org.integratedmodelling.klab.api.services.resources.impl.ResourceImpl;
-import org.integratedmodelling.klab.api.services.resources.workflow.Flow;
-import org.integratedmodelling.klab.api.services.resources.workflow.Workflow;
 import org.integratedmodelling.klab.api.services.resources.workflow.WorkflowParticipant;
 import org.integratedmodelling.klab.api.services.resources.workflow.WorkflowRole;
 import org.integratedmodelling.klab.api.services.runtime.Notification;
@@ -89,7 +87,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private final Map<Section, Resource> sectionMarkers = new EnumMap<>(Section.class);
   private final Map<Section, String> sectionLabels = new EnumMap<>(Section.class);
   private final List<AdapterDescriptor> adapters;
-  private WorkflowUIProvider workflowUIProvider;
   private Consumer<Resource> onSaved = ignored -> {};
   private Runnable onDeleted = () -> {};
   private TreeView<Resource> index;
@@ -129,22 +126,18 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
         null,
         asset instanceof Resource r ? r : emptyResource(),
         null,
-        !(asset instanceof Resource),
-        WorkflowUIProvider.NONE);
+        !(asset instanceof Resource));
   }
 
   public ResourceEditor(
       ResourcesService service,
       Resource asset,
       ResourceInfo resourceInfo,
-      boolean draft,
-      WorkflowUIProvider workflowUIProvider) {
+      boolean draft) {
     super(asset == null ? emptyResource() : asset);
     this.service = service;
     this.resourceInfo = resourceInfo == null ? initialInfo(asset, service) : resourceInfo;
     this.draft = draft;
-    this.workflowUIProvider =
-        workflowUIProvider == null ? WorkflowUIProvider.NONE : workflowUIProvider;
     this.resource = copy(asset == null ? getEditedAsset() : asset);
     ResourcePrivileges rights =
         this.resourceInfo.getRights() == null
@@ -178,10 +171,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
 
   public ResourceInfo getResourceInfo() {
     return resourceInfo;
-  }
-
-  public void setWorkflowUIProvider(WorkflowUIProvider provider) {
-    workflowUIProvider = provider == null ? WorkflowUIProvider.NONE : provider;
   }
 
   public void setOnSaved(Consumer<Resource> callback) {
@@ -289,7 +278,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     sectionLabels.put(Section.PUBLICATION, "Publication");
     sectionLabels.put(Section.PERMISSIONS, "Permissions");
     sectionLabels.put(Section.FILES, "Files and integrity");
-    sectionLabels.put(Section.WORKFLOWS, "Workflows");
     sectionLabels.put(Section.HISTORY, "Version history");
     for (Section section : Section.values()) {
       if (section == Section.OVERVIEW) continue;
@@ -329,7 +317,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
             contract,
             publication,
             new TreeItem<>(sectionMarkers.get(Section.FILES)),
-            new TreeItem<>(sectionMarkers.get(Section.WORKFLOWS)),
             new TreeItem<>(sectionMarkers.get(Section.HISTORY)));
     index = new TreeView<>(root);
     index.setShowRoot(true);
@@ -353,8 +340,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     addCodelist.setDisable(!canEdit());
     addCodelist.setOnAction(event -> addCodelist());
     menu.getItems().add(addCodelist);
-    Menu workflows = workflowMenu();
-    if (!workflows.getItems().isEmpty()) menu.getItems().addAll(new SeparatorMenuItem(), workflows);
     return menu;
   }
 
@@ -404,7 +389,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
           case PUBLICATION -> publicationPage();
           case PERMISSIONS -> permissionsPage();
           case FILES -> filesPage();
-          case WORKFLOWS -> workflowsPage();
           case HISTORY -> historyPage();
         };
     sectionPages.put(section, page);
@@ -1377,141 +1361,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     return content;
   }
 
-  private Node workflowsPage() {
-    VBox content =
-        page("Workflows", "Review and publication workflows associated with this resource");
-    if (service == null || service.isLocal()
-        || !service.capabilities(KlabIDEController.instance().user()).isResourceReviewEnabled()) {
-      content.getChildren().add(new Label("Resource review is available on a certified remote Resources service."));
-      return content;
-    }
-    ListView<Flow> flows = new ListView<>();
-    Runnable refresh =
-        () -> {
-          if (service == null) return;
-          try {
-            flows
-                .getItems()
-                .setAll(
-                    service.getFlows(true, KlabIDEController.instance().user()).stream()
-                        .filter(flow -> Objects.equals(resource.getUrn(), flow.getAssetUrn()))
-                        .toList());
-          } catch (Throwable error) {
-            notifyError(error.getMessage());
-          }
-        };
-    flows.setCellFactory(
-        ignored ->
-            new ListCell<>() {
-              @Override
-              protected void updateItem(Flow flow, boolean empty) {
-                super.updateItem(flow, empty);
-                setText(
-                    empty || flow == null ? null : flow.getWorkflowId() + " — " + flow.getStatus());
-              }
-            });
-    flows.setOnMouseClicked(
-        event -> {
-          if (event.getClickCount() == 2 && flows.getSelectionModel().getSelectedItem() != null)
-            openWorkflow(flows.getSelectionModel().getSelectedItem(), null);
-        });
-    Button open = new Button("Open");
-    open.disableProperty().bind(flows.getSelectionModel().selectedItemProperty().isNull());
-    open.setOnAction(event -> openWorkflow(flows.getSelectionModel().getSelectedItem(), null));
-    Button reload = new Button("Refresh");
-    reload.setOnAction(event -> refresh.run());
-    Menu start = workflowMenu();
-    Button startButton = new Button("Start workflow");
-    ContextMenu startMenu = new ContextMenu();
-    startMenu.getItems().addAll(start.getItems());
-    startButton.setOnAction(
-        event -> startMenu.show(startButton, javafx.geometry.Side.BOTTOM, 0, 0));
-    startButton.setDisable(startMenu.getItems().isEmpty());
-    content.getChildren().addAll(new HBox(8, startButton, open, reload), flows);
-    VBox.setVgrow(flows, Priority.ALWAYS);
-    refresh.run();
-    return content;
-  }
-
-  private Menu workflowMenu() {
-    Menu workflows = new Menu("Workflows");
-    if (service == null || resource.getUrn() == null) return workflows;
-    try {
-      UserScope scope = KlabIDEController.instance().user();
-      WorkflowParticipant participant = WorkflowParticipant.from(scope);
-      if (participant.getRoles().contains(WorkflowRole.EDITOR)
-          || participant.getRoles().contains(WorkflowRole.ADMIN))
-        for (Workflow workflow :
-            WorkflowCatalog.latest(service.list(Workflow.class, scope))) {
-          if (workflow == null
-              || !participant.isWorkflowPermitted(workflow)
-              || !workflow.admitsAsset(KlabAsset.KnowledgeClass.RESOURCE)) continue;
-          MenuItem item = new MenuItem(workflowName(workflow));
-          item.setOnAction(event -> startWorkflow(workflow));
-          workflows.getItems().add(item);
-        }
-    } catch (Throwable error) {
-      notifyError(error.getMessage());
-    }
-    return workflows;
-  }
-
-  private void startWorkflow(Workflow workflow) {
-    try {
-      UserScope scope = KlabIDEController.instance().user();
-      WorkflowParticipant participant = WorkflowParticipant.from(scope);
-      if (!participant.isWorkflowPermitted(workflow))
-        throw new IllegalStateException("Workflow is not permitted: " + workflowName(workflow));
-      if (!workflow.admitsAsset(KlabAsset.KnowledgeClass.RESOURCE))
-        throw new IllegalStateException(
-            "Workflow " + workflowName(workflow) + " does not admit RESOURCE assets");
-      Workflow.TransitionSchema initialTransition =
-          workflow.getTransitions().values().stream()
-              .filter(transition -> transition.getSourceStates().contains(Workflow.INIT))
-              .filter(transition -> participant.hasAnyRole(transition.getRoles()))
-              .findFirst()
-              .orElseThrow(() -> new IllegalStateException("No permitted initial stage"));
-      Flow.State initial = Flow.State.create();
-      initial.setSchemaId(initialTransition.getTargetState());
-      initial.setAssetUrn(resource.getUrn());
-      initial.setAssetType(KlabAsset.KnowledgeClass.RESOURCE);
-      initial.setOwner(participant.getIdentity());
-      initial.getAssignees().add(participant.getIdentity());
-      Flow flow = workflowUIProvider.draftFlow(workflow, initial, scope);
-      openWorkflow(flow, workflow);
-    } catch (Throwable error) {
-      notifyError(error.getMessage());
-    }
-  }
-
-  private void openWorkflow(Flow flow, Workflow known) {
-    if (flow == null) return;
-    try {
-      Workflow workflow =
-          known == null
-              ? service.getWorkflow(org.integratedmodelling.klab.api.services.resources.workflow.WorkflowUrns.workflow(
-                        flow.getWorkflowId(), flow.getWorkflowVersion()), KlabIDEController.instance().user())
-              : known;
-      String editorKey = "workflow:" + flow.getId();
-      WorkflowEditor editor =
-          new WorkflowEditor(
-              service,
-              KlabIDEController.instance().user(),
-              workflow,
-              flow,
-              workflowUIProvider::stageEditor,
-              () -> closeAuxiliaryEditor(editorKey));
-      showAuxiliaryEditor(
-          editorKey, workflowName(workflow) + " — workflow", editor);
-    } catch (Throwable error) {
-      notifyError(error.getMessage());
-    }
-  }
-
-  private static String workflowName(Workflow workflow) {
-    return WorkflowCatalog.label(workflow);
-  }
-
   private AdapterDescriptor selectedAdapter() {
     return adapters.stream()
         .filter(adapter -> Objects.equals(adapter.getName(), resource.getAdapterType()))
@@ -1710,7 +1559,6 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     for (var entry : sectionPages.entrySet()) {
       if (entry.getKey() == Section.PUBLICATION
           || entry.getKey() == Section.PERMISSIONS
-          || entry.getKey() == Section.WORKFLOWS
           || entry.getKey() == Section.HISTORY) continue;
       setEditable(
           entry.getValue(),
