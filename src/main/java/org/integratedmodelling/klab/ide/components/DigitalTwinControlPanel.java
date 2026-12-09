@@ -277,6 +277,12 @@ public class DigitalTwinControlPanel extends BorderPane implements DigitalTwinVi
     prompt.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 14px;");
     dropZone.getChildren().setAll(prompt);
     setStatus(Status.RECEIVING);
+    if (asset instanceof org.integratedmodelling.klab.api.knowledge.organization.Project) {
+      prompt.setText("Drop project to review deployment");
+      prompt.setWrapText(true);
+      prompt.setMaxWidth(200);
+      return;
+    }
     var grid=ObservationDropTarget.gridDefinition(asset);
     if (grid!=null) {
       prompt.setText("Install grid: "+grid.getName()+"\nApplies to the whole digital twin before observations");

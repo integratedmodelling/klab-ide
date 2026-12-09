@@ -279,7 +279,8 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
         event -> {
           TreeItem<NavigableAsset> item = treeView.getSelectionModel().getSelectedItem();
           if (item != null) {
-            // TODO check if this is draggable in the current conditions
+            if (item.getValue() instanceof NavigableProject project
+                && deploymentRuntime(project) == null) return;
             draggedAsset = item.getValue();
             dropCompleted = false;
             panelShownBeforeDrag = isDigitalTwinControlPanelShown();
@@ -1090,7 +1091,30 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
         .orElse(null);
   }
 
+  private RuntimeService deploymentRuntime(NavigableProject project) {
+    var definition = project.getSettings().getDigitalTwin();
+    if (definition == null || definition.template() != null) return null;
+    var scope = digitalTwinControlPanel.getScope();
+    var runtimes = (scope == null ? KlabIDEController.instance().user() : scope)
+        .getServices(RuntimeService.class);
+    if (runtimes.isEmpty()) return null;
+    var runtime = runtimes.iterator().next();
+    return runtime.isLocal() ? runtime : null;
+  }
+
   private void handleAssetDrop(NavigableAsset value) {
+    if (value instanceof NavigableProject project) {
+      digitalTwinControlPanel.endReceiving();
+      if (!panelShownBeforeDrag) hideDigitalTwinControlPanel();
+      var runtime = deploymentRuntime(project);
+      if (runtime != null) {
+        var target = runtime.getUrl().toExternalForm().replaceFirst("/+$", "")
+            + "/ui/session-monitor?deployProject="
+            + java.net.URLEncoder.encode(project.getUrn(), java.nio.charset.StandardCharsets.UTF_8);
+        org.integratedmodelling.klab.ide.KlabIDEApplication.instance().getHostServices().showDocument(target);
+      }
+      return;
+    }
     digitalTwinControlPanel.showDropProgress();
     dropLoad.load(
         () -> {

@@ -16,6 +16,8 @@ import org.integratedmodelling.klab.api.knowledge.organization.impl.ProjectImpl;
 import org.integratedmodelling.klab.api.scope.UserScope;
 import org.integratedmodelling.klab.api.services.ResourcesService;
 import org.integratedmodelling.klab.api.services.resources.ResourceInfo;
+import org.integratedmodelling.klab.api.settings.DigitalTwinDefinition;
+import org.integratedmodelling.klab.api.settings.DigitalTwinInitialization;
 import org.integratedmodelling.klab.api.settings.ProjectSettings;
 import org.integratedmodelling.klab.ide.KlabIDEController;
 import org.integratedmodelling.klab.ide.components.cards.MetadataCard;
@@ -40,6 +42,8 @@ public class ProjectSettingsEditor extends VBox implements AutoCloseable {
   private final ComboBox<String> metadataFormat = new ComboBox<>();
   private final PermissionEditor permissions = new PermissionEditor();
   private final VBox form = new VBox(12);
+  private final DigitalTwinSettingsPane twinSettings = new DigitalTwinSettingsPane(this::previewTwin);
+  private DigitalTwinDefinition originalTwin;
   private final StackPane metadataCard = new StackPane();
   private final Button save = new Button("Save settings");
   private final Label status = new Label("Loading settings and permissions...");
@@ -137,6 +141,8 @@ public class ProjectSettingsEditor extends VBox implements AutoCloseable {
             definedWorldview,
             observerSection,
             new Separator(),
+            twinSettings,
+            new Separator(),
             new Label("Permissions"),
             permissions,
             permissionsHelp,
@@ -173,6 +179,11 @@ public class ProjectSettingsEditor extends VBox implements AutoCloseable {
                 status.setText("Cannot load settings: " + message(error));
               } else {
                 metadata.putAll(loaded.project().getSettings().getMetadata());
+                originalTwin = loaded.project().getSettings().getDigitalTwin();
+                var behaviorUrns = java.util.stream.Stream.concat(
+                        loaded.project().getBehaviors().stream(), loaded.project().getApps().stream())
+                    .map(behavior -> behavior.getUrn()).distinct().sorted().toList();
+                twinSettings.load(originalTwin, behaviorUrns);
                 snapshot.setSelected(
                     Boolean.TRUE.equals(loaded.project().getSettings().getSnapshot()));
                 originalWorldview =
@@ -297,12 +308,45 @@ public class ProjectSettingsEditor extends VBox implements AutoCloseable {
     metadataCard.getChildren().setAll(card);
   }
 
+  private void previewTwin() {
+    twinSettings.previewStatus("Checking saved initialization…", true);
+    CompletableFuture.supplyAsync(() -> {
+      var current = service.retrieve(project, Project.class, user);
+      if (current == null) throw new IllegalStateException("Project unavailable");
+      return DigitalTwinInitialization.plan(current);
+    }).whenComplete((plan, error) -> Platform.runLater(() -> {
+      if (closed) return;
+      String summary;
+      if (error != null) summary = message(error);
+      else if (!plan.rootPresent()) summary = plan.rootNamespace() == null
+          ? "This project name has no root namespace." : "Root namespace " + plan.rootNamespace() + " is absent.";
+      else if (!plan.diagnostics().isEmpty()) summary = plan.rootNamespace() + "\n" + plan.diagnostics().stream()
+          .map(item -> (item.offset() < 0 ? "" : "Character " + (item.offset() + 1) + ": ") + item.message())
+          .collect(java.util.stream.Collectors.joining("\n"));
+      else if (plan.steps().isEmpty()) summary = "No initialization declarations in " + plan.rootNamespace() + ".";
+      else summary = plan.steps().stream().map(step -> step.urn() + " (order " + step.order() + ")")
+          .collect(java.util.stream.Collectors.joining("\n"));
+      twinSettings.previewStatus(summary, false);
+    }));
+  }
+
   private void save() {
     if (busy || !editable || !locked.getAsBoolean()) return;
     // Focus loss commits any active MetadataCard inline edit before taking the snapshot.
     save.requestFocus();
     var settings = new ProjectSettings();
     settings.setMetadata(metadata);
+    DigitalTwinDefinition submittedTwin;
+    try {
+      submittedTwin = twinSettings.definition();
+    } catch (IllegalArgumentException invalid) {
+      status.setText(invalid.getMessage());
+      return;
+    }
+    if (!Objects.equals(originalTwin, submittedTwin)) {
+      if (submittedTwin == null) settings.setRemoveDigitalTwin(true);
+      else settings.setDigitalTwin(submittedTwin);
+    }
     settings.setSnapshot(snapshot.isSelected());
     if (hasWorldview(definedWorldview.getText()))
       settings.getMetadata().put(Worldview.USER_OBSERVER_SEMANTICS, observer.getText().strip());
@@ -355,6 +399,7 @@ public class ProjectSettingsEditor extends VBox implements AutoCloseable {
               if (error != null) status.setText("Save failed; draft retained: " + message(error));
               else {
                 originalPermissions = submittedPermissions;
+                originalTwin = submittedTwin;
                 if (settings.getDefinedWorldview() != null)
                   originalWorldview = settings.getDefinedWorldview();
                 metadata.clear();
