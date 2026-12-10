@@ -1,14 +1,44 @@
 package org.integratedmodelling.klab.ide.components.treeviews;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.integratedmodelling.common.services.client.digitaltwin.ClientKnowledgeGraph;
 import org.integratedmodelling.klab.api.data.RuntimeAsset;
 import org.integratedmodelling.klab.api.digitaltwin.GraphModel;
 import org.integratedmodelling.klab.api.knowledge.observation.impl.ObservationImpl;
+import org.jgrapht.graph.DefaultDirectedGraph;
 import org.junit.jupiter.api.Test;
 
 class TreeModelTest {
+  @Test
+  void loadedChildrenBelowPrefillDepthKeepTheirIdentityForSelection() {
+    var parent = RuntimeAsset.CONTEXT_ASSET;
+    var observation = new ObservationImpl();
+    observation.setId(1);
+    var relationship = GraphModel.Relationship.HAS_CHILD;
+    var graph = new DefaultDirectedGraph<RuntimeAsset, ClientKnowledgeGraph.Relationship>(
+        ClientKnowledgeGraph.Relationship.class);
+    graph.addVertex(parent);
+    graph.addVertex(observation);
+    graph.addEdge(parent, observation, new ClientKnowledgeGraph.Relationship(
+        relationship, parent.getId(), observation.getId(), Map.of()));
+
+    var item = new TreeModel.AssetTreeItem(parent, graph, false,
+        Set.of(RuntimeAsset.Type.OBSERVATION), Set.of(relationship),
+        new AtomicReference<>(), null, -1, null);
+    assertTrue(item.getLoadedChildren().isEmpty());
+
+    var loaded = item.getChildren().getFirst();
+    assertSame(observation, loaded.getValue());
+    assertSame(loaded, item.getLoadedChildren().getFirst());
+    assertSame(loaded, item.getChildren().getFirst());
+  }
+
   @Test
   void agentsAreOnlyShownAfterExplicitSubmission() {
     var concept = new org.integratedmodelling.common.knowledge.ConceptImpl();

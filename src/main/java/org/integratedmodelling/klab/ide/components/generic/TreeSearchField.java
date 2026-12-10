@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
@@ -24,8 +25,9 @@ import org.kordamp.ikonli.fontawesome5.FontAwesomeSolid;
  * to a {@link TreeView}. The component starts in an inactive (visually disabled) state and becomes
  * editable when the user clicks either the field or the icon. Typing filters the tree in place:
  * only items for which {@code itemMatcher} returns {@code true}, and their ancestor items, are
- * shown. When the field is cleared the full tree is restored. Pressing Escape clears the field,
- * restores the tree, and returns the component to its inactive state.
+ * shown. When the field is cleared the full tree is restored. A navigation callback can also
+ * handle the query without filtering. Pressing Escape clears the field and returns the component
+ * to its inactive state.
  *
  * @param <T> the type of items held by the connected {@link TreeView}
  */
@@ -50,17 +52,24 @@ public class TreeSearchField<T> extends HBox {
 
   public TreeSearchField(TreeView<T> treeView, BiFunction<String, T, Boolean> itemMatcher) {
     this.treeView = treeView;
-    initialize(itemMatcher);
+    this.itemMatcher = itemMatcher;
+    initialize(this::filter);
   }
 
   public TreeSearchField(TreeTableView<T> treeView, BiFunction<String, T, Boolean> itemMatcher) {
     this.treeTableView = treeView;
-    initialize(itemMatcher);
+    this.itemMatcher = itemMatcher;
+    initialize(this::filter);
   }
 
-  private void initialize(BiFunction<String, T, Boolean> itemMatcher) {
+  /** Use the search field to navigate a tree while leaving its items in place. */
+  public TreeSearchField(TreeView<T> treeView, Consumer<String> search) {
+    this.treeView = treeView;
+    initialize(search);
+    searchField.setOnAction(event -> search.accept(searchField.getText()));
+  }
 
-    this.itemMatcher = itemMatcher;
+  private void initialize(Consumer<String> search) {
     searchField = new TextField();
     searchField.setPromptText("Search…");
     searchField.setEditable(false);
@@ -91,17 +100,7 @@ public class TreeSearchField<T> extends HBox {
 
     searchField
         .textProperty()
-        .addListener(
-            (obs, oldVal, newVal) -> {
-              if (newVal == null || newVal.isEmpty()) {
-                restoreFullTree();
-              } else {
-                if (originalChildren == null) {
-                  snapshotTree();
-                }
-                applyFilter(newVal);
-              }
-            });
+        .addListener((obs, oldVal, newVal) -> search.accept(newVal));
 
     searchField.addEventFilter(
         KeyEvent.KEY_PRESSED,
@@ -113,6 +112,17 @@ public class TreeSearchField<T> extends HBox {
         });
   }
 
+  private void filter(String text) {
+    if (text == null || text.isEmpty()) {
+      restoreFullTree();
+    } else {
+      if (originalChildren == null) {
+        snapshotTree();
+      }
+      applyFilter(text);
+    }
+  }
+
   private void activate() {
     searchField.setEditable(true);
     searchField.setOpacity(1.0);
@@ -121,7 +131,6 @@ public class TreeSearchField<T> extends HBox {
   }
 
   private void deactivate() {
-    // clear() triggers the text listener which calls restoreFullTree()
     searchField.clear();
     searchField.setEditable(false);
     searchField.setOpacity(0.45);

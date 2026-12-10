@@ -473,6 +473,10 @@ public class TreeModel {
       }
     }
 
+    List<TreeItem<RuntimeAsset>> getLoadedChildren() {
+      return super.getChildren();
+    }
+
     @Override
     public ObservableList<TreeItem<RuntimeAsset>> getChildren() {
 
@@ -480,7 +484,7 @@ public class TreeModel {
         return super.getChildren();
       }
 
-      if (!super.getChildren().isEmpty() && prefillDepth >= 0) {
+      if (!super.getChildren().isEmpty()) {
         return super.getChildren();
       }
 

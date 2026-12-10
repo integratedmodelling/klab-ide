@@ -1,5 +1,6 @@
 package org.integratedmodelling.klab.ide.components.treeviews;
 
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.application.Platform;
 import javafx.scene.control.ContextMenu;
@@ -81,6 +82,33 @@ public class KnowledgeGraphTree extends KlabTreeView<RuntimeAsset> implements Di
         setGraphic(null);
       }
     }
+  }
+
+  /** Reveal the first loaded row whose displayed label matches the query. */
+  public void selectMatchingAsset(String query) {
+    if (query == null || query.isBlank() || !(getRoot() instanceof TreeModel.AssetTreeItem rootItem)) {
+      return;
+    }
+    var match = findMatchingChild(rootItem, query.strip().toLowerCase(Locale.ROOT));
+    if (match != null) {
+      getSelectionModel().select(match);
+      scrollTo(getRow(match));
+    }
+  }
+
+  private TreeItem<RuntimeAsset> findMatchingChild(TreeModel.AssetTreeItem item, String query) {
+    for (var child : item.getLoadedChildren()) {
+      if (Theme.getLabel(child.getValue()).toLowerCase(Locale.ROOT).contains(query)) {
+        return child;
+      }
+      if (child instanceof TreeModel.AssetTreeItem assetItem) {
+        var match = findMatchingChild(assetItem, query);
+        if (match != null) {
+          return match;
+        }
+      }
+    }
+    return null;
   }
 
   public TreeItem<RuntimeAsset> findItemById(long id) {

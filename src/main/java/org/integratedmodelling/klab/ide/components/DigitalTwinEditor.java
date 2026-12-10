@@ -7,9 +7,11 @@ import java.util.function.Consumer;
 
 import com.brunomnsilva.smartgraph.graphview.SmartGraphPanel;
 import javafx.application.Platform;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import org.integratedmodelling.common.logging.Logging;
 import org.integratedmodelling.common.services.client.digitaltwin.ClientDigitalTwin;
 import org.integratedmodelling.common.services.client.digitaltwin.ClientKnowledgeGraph;
@@ -25,12 +27,16 @@ import org.integratedmodelling.klab.api.scope.ContextScope;
 import org.integratedmodelling.klab.api.scope.Persistence;
 import org.integratedmodelling.klab.api.services.RuntimeService;
 import org.integratedmodelling.klab.ide.IDEContextScope;
+import org.integratedmodelling.klab.ide.KlabIDEApplication;
 import org.integratedmodelling.klab.ide.KlabIDEController;
 import org.integratedmodelling.klab.ide.Theme;
 import org.integratedmodelling.klab.ide.api.DigitalTwinViewer;
 import org.integratedmodelling.klab.ide.components.cards.ObservationCard;
+import org.integratedmodelling.klab.ide.components.generic.IconLabel;
+import org.integratedmodelling.klab.ide.components.generic.TreeSearchField;
 import org.integratedmodelling.klab.ide.components.treeviews.KnowledgeGraphTree;
 import org.integratedmodelling.klab.ide.pages.EditorPage;
+import org.kordamp.ikonli.material2.Material2MZ;
 
 public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
     implements DigitalTwinViewer {
@@ -39,7 +45,6 @@ public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
   private final RuntimeService runtimeService;
   private final DigitalTwinView view;
   private ClientKnowledgeGraph knowledgeGraph;
-  private HBox menuArea;
   private KnowledgeGraphTree treeView;
   private RuntimeAsset context;
   private KnowledgeGraphView knowledgeGraphView;
@@ -117,6 +122,31 @@ public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
     treeView.setPrefWidth(340);
     this.knowledgeGraphView.setDigitalTwin(contextScope, true);
     return treeView;
+  }
+
+  @Override
+  protected Node createTopMenu() {
+    var searchField = new TreeSearchField<>(treeView, treeView::selectMatchingAsset);
+    HBox.setHgrow(searchField, Priority.ALWAYS);
+
+    var openInBrowser =
+        new Button("", new IconLabel(Material2MZ.OPEN_IN_NEW, 16, "-color-fg-default"));
+    openInBrowser.getStyleClass().addAll(Styles.BUTTON_CIRCLE, Styles.FLAT);
+    openInBrowser.setAccessibleText("Open digital twin in browser");
+    openInBrowser.setTooltip(new Tooltip("Open digital twin in browser"));
+    var configuration = contextScope.getConfiguration();
+    var twinUrl = configuration == null ? null : configuration.getUrl();
+    if (twinUrl == null) {
+      openInBrowser.setDisable(true);
+    } else {
+      openInBrowser.setOnAction(
+          event -> KlabIDEApplication.instance().getHostServices()
+              .showDocument(twinUrl.toExternalForm()));
+    }
+
+    var header = new HBox(searchField, openInBrowser);
+    header.setAlignment(Pos.CENTER_LEFT);
+    return header;
   }
 
   void showDetails(RuntimeAsset asset) {
