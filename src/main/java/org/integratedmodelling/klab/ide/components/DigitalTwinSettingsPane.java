@@ -15,7 +15,9 @@ import org.integratedmodelling.klab.api.settings.DigitalTwinDefinition;
 final class DigitalTwinSettingsPane extends VBox {
   private static final String DISABLED = "Disabled";
   private static final String DIRECT = "Digital twin";
-  private static final String TEMPLATE = "Twin template";
+  private static final String TEMPLATE = "Independent template";
+  private static final String HIERARCHICAL = "Hierarchical template";
+  private final Label modeHelp = new Label();
   private final ComboBox<String> mode = new ComboBox<>();
   private final ComboBox<String> behavior = new ComboBox<>();
   private final ComboBox<Persistence> persistence = new ComboBox<>();
@@ -33,7 +35,8 @@ final class DigitalTwinSettingsPane extends VBox {
 
   DigitalTwinSettingsPane(Runnable preview) {
     setSpacing(6);
-    mode.getItems().setAll(DISABLED, DIRECT, TEMPLATE);
+    mode.getItems().setAll(DISABLED, DIRECT, TEMPLATE, HIERARCHICAL);
+    modeHelp.setWrapText(true);
     mode.setValue(DISABLED);
     behavior.setEditable(true);
     persistence.getItems().setAll(Persistence.values());
@@ -53,7 +56,7 @@ final class DigitalTwinSettingsPane extends VBox {
     timeoutField = field("Idle timeout (minutes)", timeout);
     grants = new VBox(6, field("Users allowed to keep their twins", users),
         field("Groups allowed to keep their twins", groups));
-    fields = new VBox(6, field("Display name", name), field("Description", description),
+    fields = new VBox(6, modeHelp, field("Display name", name), field("Description", description),
         field("Behavior URN", behavior), persistenceField, timeoutField, grants, check, result);
     getChildren().addAll(field("Digital twin deployment", mode), fields);
     mode.valueProperty().addListener((property, previous, current) -> modeChanged());
@@ -77,15 +80,16 @@ final class DigitalTwinSettingsPane extends VBox {
     timeout.setText(minutes == null ? "60" : minutes.toString());
     users.setText(template == null ? "" : String.join("\n", template.persistentUsers()));
     groups.setText(template == null ? "" : String.join("\n", template.persistentGroups()));
-    mode.setValue(template == null ? DIRECT : TEMPLATE);
+    mode.setValue(template == null ? DIRECT : template.hierarchical() ? HIERARCHICAL : TEMPLATE);
   }
 
   DigitalTwinDefinition definition() {
     if (DISABLED.equals(mode.getValue())) return null;
     var policy = persistence.getValue();
-    if (TEMPLATE.equals(mode.getValue())) {
+    if (isTemplate()) {
       return new DigitalTwinDefinition(name.getText(), description.getText(), behavior.getEditor().getText(),
-          null, null, new DigitalTwinDefinition.Template(minutes(), principals(users), principals(groups)));
+          null, null, new DigitalTwinDefinition.Template(minutes(), principals(users), principals(groups),
+              HIERARCHICAL.equals(mode.getValue())));
     }
     return new DigitalTwinDefinition(name.getText(), description.getText(), behavior.getEditor().getText(),
         policy, usesTimeout(policy) ? minutes() : null, null);
@@ -108,8 +112,17 @@ final class DigitalTwinSettingsPane extends VBox {
     return Arrays.stream(field.getText().split("[\\r\\n,]")).map(String::strip).filter(s -> !s.isEmpty()).toList();
   }
 
+  private boolean isTemplate() {
+    return TEMPLATE.equals(mode.getValue()) || HIERARCHICAL.equals(mode.getValue());
+  }
+
   private void modeChanged() {
-    boolean template = TEMPLATE.equals(mode.getValue());
+    boolean template = isTemplate();
+    modeHelp.setText(HIERARCHICAL.equals(mode.getValue())
+        ? "Visitors can read current and future observations, values and events from the live parent. Sandbox changes stay private."
+        : "Run initialization separately for each visitor.");
+    modeHelp.setManaged(template);
+    modeHelp.setVisible(template);
     show(fields, !DISABLED.equals(mode.getValue()));
     show(persistenceField, !template);
     show(timeoutField, template || usesTimeout(persistence.getValue()));

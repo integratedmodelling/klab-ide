@@ -39,6 +39,7 @@ import org.integratedmodelling.klab.api.services.KlabService;
 import org.integratedmodelling.klab.api.services.RuntimeService;
 import org.integratedmodelling.klab.api.services.resolver.ResolutionConstraint;
 import org.integratedmodelling.klab.api.services.runtime.*;
+import org.integratedmodelling.klab.api.services.runtime.objects.TwinComposition;
 import org.integratedmodelling.klab.ide.api.DigitalTwinViewer;
 import org.jgrapht.Graph;
 import org.jgrapht.graph.DefaultDirectedGraph;
@@ -172,6 +173,8 @@ public class IDEContextScope implements ContextScope {
   private void processEvent(Message message) {
 
     switch (message.getMessageType()) {
+      // The client has invalidated the merged graph. Preserve the user's current focus.
+      case UpstreamChanged -> notifyViewers(DigitalTwinViewer::knowledgeGraphModified);
       case ObservationSubmissionStarted ->
           notifyViewers(viewer -> viewer.submissionStarted(message.getPayload(Observation.class)));
       case ObservationSubmissionAborted ->
@@ -551,6 +554,27 @@ public class IDEContextScope implements ContextScope {
   @Override
   public ContextScope connect(ContextScope remoteContext) {
     return delegate.connect(remoteContext);
+  }
+
+  @Override
+  public ContextScope connect(ContextScope remoteContext, UUID requestId) {
+    return delegate.connect(remoteContext, requestId);
+  }
+
+  @Override
+  public ContextScope connectReadOnly(ContextScope remoteContext, UUID requestId) {
+    return delegate.connectReadOnly(remoteContext, requestId);
+  }
+
+  @Override
+  public ContextScope connectAll(List<? extends ContextScope> peers, UUID requestId) {
+    return delegate.connectAll(peers, requestId);
+  }
+
+  @Override
+  public ContextScope connectOn(RuntimeService coordinator, List<? extends ContextScope> peers,
+                                TwinComposition.Mode mode, UUID requestId) {
+    return delegate.connectOn(coordinator, peers, mode, requestId);
   }
 
   @Override
