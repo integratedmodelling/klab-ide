@@ -35,11 +35,14 @@ class WorkspaceSemanticValidationTest {
     var updates = new ArrayList<WorkspaceSemanticValidation.Update>();
     try (var coordinator = new WorkspaceSemanticValidation(() -> scope(new AtomicReference<>(backend)),
         ui::add, (key, update) -> updates.add(update))) {
+      coordinator.setAutomatic(false);
       coordinator.observeDocuments(List.of(saved)); coordinator.start(); settle(coordinator); drain(ui);
       coordinator.observeCandidateDiagnostics(List.of(saved), state.get());
       assertEquals(1, updates.size());
       assertEquals(17, updates.getLast().response().getNotifications().getFirst().getLexicalContext().getOffsetInDocument());
       for (int i = 0; i < 5; i++) coordinator.observeCandidateDiagnostics(List.of(saved), state.get());
+      assertTrue(coordinator.isCandidatePresentation(WorkspaceSemanticValidation.key(saved), updates.getFirst()));
+      coordinator.setAutomatic(true);
       coordinator.pause(); coordinator.observeDocuments(List.of(saved)); coordinator.start(); settle(coordinator); drain(ui);
       coordinator.observeCandidateDiagnostics(List.of(saved), state.get());
       assertEquals(1, updates.size()); assertEquals(0, calls.get()); assertEquals(0, polls.get());

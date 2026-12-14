@@ -285,8 +285,11 @@ final class WorkspaceSemanticValidation implements AutoCloseable {
       var update = new Update(request, response);
       var stamp = presentation(update);
       retained.add(key);
-      var previous = candidatePresentations.put(key, update);
-      if (previous == null || !Objects.equals(presentation(previous), stamp)) listener.accept(key, update);
+      var previous = candidatePresentations.get(key);
+      if (previous == null || !Objects.equals(presentation(previous), stamp)) {
+        candidatePresentations.put(key, update);
+        listener.accept(key, update);
+      }
     }
     for (var key : List.copyOf(candidatePresentations.keySet()))
       if (!retained.contains(key)) {
@@ -297,6 +300,10 @@ final class WorkspaceSemanticValidation implements AutoCloseable {
             obsolete.response().getSourceHash()) ? null : entry);
         listener.accept(key, null);
       }
+  }
+
+  boolean isCandidatePresentation(String key, Update update) {
+    return update != null && candidatePresentations.get(key) == update;
   }
 
   // Explicit enrolment (Validate now); automatic workspace observation uses observeDocuments.

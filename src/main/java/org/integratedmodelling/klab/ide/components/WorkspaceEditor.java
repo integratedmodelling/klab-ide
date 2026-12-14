@@ -2006,7 +2006,6 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
   }
 
   private void requestSemanticValidation() {
-    if (!automaticValidation) return;
     if (closed.get()) return;
     if (root == null) return;
     var documents = new ArrayList<KlabDocument<?>>();
@@ -2016,7 +2015,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
             .map(WorkspaceSemanticValidation::key)
             .collect(java.util.stream.Collectors.toSet());
     semanticUpdates.keySet().retainAll(keys);
-    semanticValidation.observeDocuments(documents);
+    if (automaticValidation) semanticValidation.observeDocuments(documents);
     var selected = WorkspaceSemanticValidation.selectedReasoner(KlabIDEController.instance().user());
     if (selected != diagnosticReasoner) {
       if (diagnosticReasoner != null)
@@ -2025,7 +2024,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
       if (selected != null)
         KlabIDEController.instance().addServiceStatusListener(selected, diagnosticStatusListener);
     }
-    showCandidateDiagnostics(selected == null ? null : selected.status());
+    semanticValidation.observeCandidateDiagnostics(documents, selected == null ? null : selected.status());
   }
 
   private void showCandidateDiagnostics(org.integratedmodelling.klab.api.services.KlabService.ServiceStatus status) {
@@ -2252,15 +2251,15 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
   }
 
   private void showSemanticValidation(KlabDocument<?> document, MonacoEditorView editor) {
-    if (Boolean.TRUE.equals(
-        document.getMetadata().get(ResourcesService.VALIDATION_DEFERRED_METADATA))) {
+    String key = WorkspaceSemanticValidation.key(document);
+    var update = semanticUpdates.get(key);
+    if (Boolean.TRUE.equals(document.getMetadata().get(ResourcesService.VALIDATION_DEFERRED_METADATA))
+        && !semanticValidation.isCandidatePresentation(key, update)) {
       editor.markSemanticNotifications(List.of());
-      var status = semanticStatusLabels.get(WorkspaceSemanticValidation.key(document));
+      var status = semanticStatusLabels.get(key);
       if (status != null) status.setText("Saved · validation out of date");
       return;
     }
-    String key = WorkspaceSemanticValidation.key(document);
-    var update = semanticUpdates.get(key);
     var label = semanticStatusLabels.get(key);
     if (!(document instanceof org.integratedmodelling.klab.api.lang.kim.KimNamespace
         || document instanceof org.integratedmodelling.klab.api.lang.kim.KimOntology)) return;
