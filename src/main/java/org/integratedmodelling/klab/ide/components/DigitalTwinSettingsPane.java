@@ -23,6 +23,7 @@ final class DigitalTwinSettingsPane extends VBox {
   private final ComboBox<Persistence> persistence = new ComboBox<>();
   private final TextField name = new TextField();
   private final TextArea description = new TextArea();
+  private final TextArea dependencies = new TextArea();
   private final TextField timeout = new TextField("60");
   private final TextArea users = new TextArea();
   private final TextArea groups = new TextArea();
@@ -46,6 +47,8 @@ final class DigitalTwinSettingsPane extends VBox {
     });
     persistence.setValue(Persistence.EXPLICIT_ACTION);
     description.setPrefRowCount(2);
+    dependencies.setPrefRowCount(2);
+    dependencies.setPromptText("Use spaces or commas between project URNs");
     users.setPrefRowCount(2);
     groups.setPrefRowCount(2);
     users.setPromptText("One user per line or comma-separated");
@@ -57,7 +60,8 @@ final class DigitalTwinSettingsPane extends VBox {
     grants = new VBox(6, field("Users allowed to keep their twins", users),
         field("Groups allowed to keep their twins", groups));
     fields = new VBox(6, modeHelp, field("Display name", name), field("Description", description),
-        field("Behavior URN", behavior), persistenceField, timeoutField, grants, check, result);
+        field("Behavior URN", behavior), field("Dependency project URNs", dependencies),
+        persistenceField, timeoutField, grants, check, result);
     getChildren().addAll(field("Digital twin deployment", mode), fields);
     mode.valueProperty().addListener((property, previous, current) -> modeChanged());
     persistence.valueProperty().addListener((property, previous, current) -> modeChanged());
@@ -66,6 +70,7 @@ final class DigitalTwinSettingsPane extends VBox {
 
   void load(DigitalTwinDefinition definition, List<String> behaviorUrns) {
     behavior.getItems().setAll(behaviorUrns);
+    dependencies.setText(definition == null ? "" : String.join("\n", definition.dependencies()));
     if (definition == null) {
       mode.setValue(DISABLED);
       return;
@@ -86,13 +91,14 @@ final class DigitalTwinSettingsPane extends VBox {
   DigitalTwinDefinition definition() {
     if (DISABLED.equals(mode.getValue())) return null;
     var policy = persistence.getValue();
+    var projects = Arrays.stream(dependencies.getText().split("[\\s,]+")).filter(s -> !s.isEmpty()).toList();
     if (isTemplate()) {
       return new DigitalTwinDefinition(name.getText(), description.getText(), behavior.getEditor().getText(),
           null, null, new DigitalTwinDefinition.Template(minutes(), principals(users), principals(groups),
-              HIERARCHICAL.equals(mode.getValue())));
+              HIERARCHICAL.equals(mode.getValue())), null, projects);
     }
     return new DigitalTwinDefinition(name.getText(), description.getText(), behavior.getEditor().getText(),
-        policy, usesTimeout(policy) ? minutes() : null, null);
+        policy, usesTimeout(policy) ? minutes() : null, null, null, projects);
   }
 
   void previewStatus(String text, boolean pending) {

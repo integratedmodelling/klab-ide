@@ -1093,7 +1093,7 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
 
   private RuntimeService deploymentRuntime(NavigableProject project) {
     var definition = project.getSettings().getDigitalTwin();
-    if (definition == null || definition.template() != null) return null;
+    if (definition == null) return null;
     var scope = digitalTwinControlPanel.getScope();
     var runtimes = (scope == null ? KlabIDEController.instance().user() : scope)
         .getServices(RuntimeService.class);
