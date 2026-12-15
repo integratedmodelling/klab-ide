@@ -305,7 +305,7 @@ public class UploadBox extends StackPane {
     Task<List<File>> directoryTask =
         new Task<List<File>>() {
           // Maximum number of files to process in a single directory upload
-          private static final int MAX_FILES = 1000;
+          private static final int MAX_FILES = 5000;
 
           @Override
           protected List<File> call() throws Exception {
