@@ -8,6 +8,8 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.DragEvent;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.TransferMode;
@@ -147,22 +149,35 @@ public class UploadBox extends StackPane {
     statusLabel = new Label();
     statusLabel.setStyle("-fx-font-size: 12px;");
     statusLabel.setVisible(false);
+    statusLabel.managedProperty().bind(statusLabel.visibleProperty());
+    promptLabel.managedProperty().bind(promptLabel.visibleProperty());
 
     progressBar = new ProgressBar();
     progressBar.setVisible(false);
+    progressBar.managedProperty().bind(progressBar.visibleProperty());
     progressBar.setPrefWidth(200);
 
     // Create files container
     filesBox = new VBox(5);
     filesBox.setAlignment(Pos.CENTER_LEFT);
     filesBox.setPadding(new Insets(5));
-    filesBox.setVisible(false);
+
+    // Keep the drop target's size independent of the number and length of filenames.
+    ScrollPane filesPane = new ScrollPane(filesBox);
+    filesPane.setFitToWidth(true);
+    filesPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+    filesPane.setMinSize(0, 0);
+    filesPane.setPrefViewportWidth(200);
+    filesPane.setPrefViewportHeight(150);
+    filesPane.visibleProperty().bind(hasContent);
+    filesPane.managedProperty().bind(hasContent);
+    VBox.setVgrow(filesPane, Priority.ALWAYS);
 
     // Create main content container
     contentBox = new VBox(10);
     contentBox.setAlignment(Pos.CENTER);
     contentBox.setPadding(new Insets(20));
-    contentBox.getChildren().addAll(promptLabel, statusLabel, progressBar, filesBox);
+    contentBox.getChildren().addAll(promptLabel, statusLabel, progressBar, filesPane);
 
     getChildren().add(contentBox);
     setStyle(DEFAULT_STYLE);
@@ -200,6 +215,8 @@ public class UploadBox extends StackPane {
 
     // Create file name label
     Label fileNameLabel = new Label(file.getName());
+    fileNameLabel.setMinWidth(0);
+    fileNameLabel.setTooltip(new Tooltip(file.getName()));
     fileNameLabel.setStyle("-fx-font-size: 12px;");
     HBox.setHgrow(fileNameLabel, Priority.ALWAYS);
 
@@ -215,9 +232,7 @@ public class UploadBox extends StackPane {
           hasContent.set(!uploadedFiles.isEmpty());
           filesBox.getChildren().remove(fileItem);
 
-          // Hide filesBox if empty
           if (filesBox.getChildren().isEmpty()) {
-            filesBox.setVisible(false);
             promptLabel.setVisible(true);
           }
         });
@@ -227,7 +242,6 @@ public class UploadBox extends StackPane {
 
     // Add to files box
     filesBox.getChildren().add(fileItem);
-    filesBox.setVisible(true);
 
     // Store file in map
     uploadedFiles.put(file.getPath(), file);
@@ -294,7 +308,7 @@ public class UploadBox extends StackPane {
    *
    * @param directory The directory to process
    */
-  private void processDirectory(File directory) {
+  void processDirectory(File directory) {
     if (directory == null || !directory.exists() || !directory.isDirectory()) {
       return;
     }
@@ -802,7 +816,6 @@ public class UploadBox extends StackPane {
     // Clear UI elements
     if (filesBox != null) {
       filesBox.getChildren().clear();
-      filesBox.setVisible(false);
     }
 
     // Reset UI state
