@@ -258,6 +258,22 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
 
   private WorkspaceView workspaceView;
   private ResourcesView resourcesView;
+  private final List<Runnable> resourceAvailabilityListeners = new CopyOnWriteArrayList<>();
+
+  /** Also covers local Resources instances which start after the editor opens. */
+  public Runnable onResourcesAvailabilityChanged(Runnable listener) {
+    resourceAvailabilityListeners.add(listener);
+    return () -> resourceAvailabilityListeners.remove(listener);
+  }
+
+  public void refreshLocalResources() {
+    if (resourcesView != null) resourcesView.updateBrowser();
+  }
+
+  public void openLocalResource(ResourcesService service, String urn) {
+    selectView(View.RESOURCES);
+    resourcesView.openLocalResource(service, urn);
+  }
   private DigitalTwinView digitalTwinView;
   private InspectorView inspectorView;
   private Stage detachedInspectorStage;
@@ -1440,6 +1456,9 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
   @Override
   public void notifyServiceStatus(KlabService service, KlabService.ServiceStatus status) {
     this.serviceStatus.put(service, status);
+    if (!resourceAvailabilityListeners.isEmpty()
+        && status.getServiceType() == KlabService.Type.RESOURCES && service.isLocal())
+      resourceAvailabilityListeners.forEach(Runnable::run);
     conceptHighlighting.serviceStatusChanged(status);
     refreshServiceDashboardAccess(status.getServiceType());
     if (ontologyView != null && (status.getServiceType() == KlabService.Type.RESOURCES
@@ -1537,6 +1556,7 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
   public void engineStatusChanged(Engine.Status status) {
 
     engineStatus.set(status);
+    resourceAvailabilityListeners.forEach(Runnable::run);
     completePendingDistributionSwitch();
 
     switch (status.getCondition()) {

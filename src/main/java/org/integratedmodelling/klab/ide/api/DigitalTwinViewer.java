@@ -27,6 +27,9 @@ public interface DigitalTwinViewer extends DigitalTwinReactor {
 
   void knowledgeGraphModified();
 
+  /** A committed execution that did not already trigger a structural graph refresh. */
+  default void executionCommitted() {}
+
   /** Called after committed graph changes are applied; never for an uncommitted activity. */
   default void temporalTransitionCommitted(
       org.integratedmodelling.klab.api.digitaltwin.TransitionCommit transition) {}

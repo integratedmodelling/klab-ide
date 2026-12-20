@@ -329,6 +329,11 @@ public abstract class EditorPage<A, T> extends BorderPane implements DigitalTwin
    * same key is already open, its content is replaced instead of adding another tab.
    */
   protected Tab showAuxiliaryEditor(String key, String title, Node editor) {
+    return addAuxiliaryEditor(key, title, editor, true);
+  }
+
+  /** A companion tab can be added without briefly selecting it and triggering lazy work. */
+  protected Tab addAuxiliaryEditor(String key, String title, Node editor, boolean select) {
     var tab = auxiliaryEditors.get(key);
     if (tab == null) {
       tab = new Tab(title, editor);
@@ -340,7 +345,7 @@ public abstract class EditorPage<A, T> extends BorderPane implements DigitalTwin
       });
       auxiliaryEditors.put(key, tab);
       editorTabs.getTabs().add(tab);
-      editorTabs.select(tab);
+      if (select) editorTabs.select(tab);
     } else {
       tab.setText(title);
       if (tab.getContent() != editor) {

@@ -200,7 +200,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     return info;
   }
 
-  private static ResourceImpl copy(Resource source) {
+  static ResourceImpl copy(Resource source) {
     ResourceImpl ret = emptyResource();
     if (source == null) return ret;
     ret.setUrn(source.getUrn());

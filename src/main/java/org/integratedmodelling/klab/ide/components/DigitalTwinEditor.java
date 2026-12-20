@@ -48,6 +48,7 @@ public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
   private KnowledgeGraphTree treeView;
   private RuntimeAsset context;
   private KnowledgeGraphView knowledgeGraphView;
+  private DataflowSourceView dataflow;
   private final IDEContextScope contextScope;
 
   public DigitalTwinEditor(
@@ -68,13 +69,23 @@ public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
 
   @Override
   public void knowledgeGraphModified() {
-    Platform.runLater(() -> observerCards.values().forEach(org.integratedmodelling.klab.ide.components.cards.ObserverCard::geometryChanged));
+    Platform.runLater(() -> {
+      if (dataflow != null) dataflow.invalidate();
+      observerCards.values().forEach(org.integratedmodelling.klab.ide.components.cards.ObserverCard::geometryChanged);
+    });
     if (treeView != null) {
       treeView.knowledgeGraphModified();
     }
     if (knowledgeGraphView != null) {
       knowledgeGraphView.knowledgeGraphModified();
     }
+  }
+
+  @Override
+  public void executionCommitted() {
+    Platform.runLater(() -> {
+      if (dataflow != null) dataflow.invalidate();
+    });
   }
 
   @Override
@@ -174,6 +185,18 @@ public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
   @Override
   protected void configureDigitalTwinWidget(DigitalTwinControlPanel digitalTwinMinified) {
     digitalTwinMinified.setDigitalTwin(contextScope, true);
+  }
+
+  @Override
+  public void edit(RuntimeAsset asset) {
+    super.edit(asset);
+    if (asset == context && dataflow == null) {
+      dataflow = new DataflowSourceView(runtimeService, contextScope);
+      var tab = addAuxiliaryEditor("dataflow", "Dataflow", dataflow, false);
+      tab.setClosable(false);
+      tab.selectedProperty().addListener((property, previous, selected) -> dataflow.select(selected));
+      if (tab.isSelected()) dataflow.select(true);
+    }
   }
 
   @Override
@@ -302,6 +325,7 @@ public class DigitalTwinEditor extends EditorPage<IDEContextScope, RuntimeAsset>
 
   @Override
   protected void disposeAuxiliaryEditor(Node node) {
+    if (node instanceof DataflowSourceView source) source.close();
     if (node instanceof org.integratedmodelling.klab.ide.components.cards.ObserverCard card) {
       observerCards.values().removeIf(value -> value == card);
       card.close();

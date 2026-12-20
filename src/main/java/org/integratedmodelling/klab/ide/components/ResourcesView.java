@@ -17,7 +17,9 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Parent;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
@@ -763,6 +765,44 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
     ret.getMetadata().put("im:adapter", resource.getAdapterType());
     ret.getMetadata().put("im:version", resource.getVersion());
     return ret;
+  }
+
+  /** Open a newly created resource with the catalog's actual permissions and validated outputs. */
+  public void openLocalResource(ResourcesService service, String urn) {
+    var user = KlabIDEController.instance().user();
+    var task = new Task<Resource>() {
+      private ResourceInfo info;
+
+      @Override protected Resource call() {
+        info = service.info(urn, KlabAsset.KnowledgeClass.RESOURCE, ResourceInfo.class, user);
+        var resource = service.retrieve(urn, Resource.class, user);
+        if (info == null || resource == null) throw new IllegalStateException("Cannot load " + urn);
+        return resource;
+      }
+
+      @Override protected void succeeded() {
+        hideBrowser();
+        var key = resourceKey(info.getServiceId(), urn);
+        var previous = openEditors.get(key);
+        if (previous != null && previous.getResource().getTimestamp() < getValue().getTimestamp()) {
+          // A replacement keeps the same URN and version. The open tab may have local edits.
+          selectEditor(previous);
+          var reload = new ButtonType("Reload");
+          var prompt = new Alert(Alert.AlertType.CONFIRMATION,
+              "Reloading discards any unsaved changes in this resource tab.", ButtonType.CANCEL, reload);
+          prompt.setHeaderText("Reload the updated dataflow?");
+          prompt.initOwner(getScene().getWindow());
+          if (prompt.showAndWait().orElse(ButtonType.CANCEL) != reload) return;
+          if (openEditors.remove(key, previous)) removeEditor(previous);
+        }
+        openResourceEditor(service, getValue(), info, false);
+      }
+
+      @Override protected void failed() {
+        KlabIDEController.instance().handleNotification(Notification.error("Cannot open " + urn, getException()));
+      }
+    };
+    Thread.startVirtualThread(task);
   }
 
   private void viewResource(ResourceInfo resourceInfo) {

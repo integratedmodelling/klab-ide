@@ -175,6 +175,7 @@ public class IDEContextScope implements ContextScope {
     switch (message.getMessageType()) {
       // The client has invalidated the merged graph. Preserve the user's current focus.
       case UpstreamChanged -> notifyViewers(DigitalTwinViewer::knowledgeGraphModified);
+      case ConsequenceCommitted -> notifyViewers(DigitalTwinViewer::executionCommitted);
       case ObservationSubmissionStarted ->
           notifyViewers(viewer -> viewer.submissionStarted(message.getPayload(Observation.class)));
       case ObservationSubmissionAborted ->
@@ -204,6 +205,8 @@ public class IDEContextScope implements ContextScope {
           if (transition.consequential()) {
             notifyViewers(viewer -> viewer.temporalTransitionCommitted(transition));
             notifyViewers(DigitalTwinViewer::knowledgeGraphModified);
+          } else {
+            notifyViewers(DigitalTwinViewer::executionCommitted);
           }
         }
         upsertActivity(activity, true);
