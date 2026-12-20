@@ -94,20 +94,19 @@ public enum Theme {
 
   public static void setLabel(Label label, RuntimeAsset asset) {
 
-    Platform.runLater(
-        () -> {
-          switch (asset) {
-            case Observation observation -> {
-              label.setText(
-                  observation.getName() == null
-                      ? observation.getObservable().getName()
-                      : observation.getName());
-              label.setGraphic(getGraphics(asset));
-              label.setTooltip(new Tooltip(observation.getObservable().getUrn()));
-            }
-            default -> label.setText("?????");
-          }
-        });
+    Platform.runLater(() -> {
+      switch (asset) {
+        case Observation observation -> {
+          label.setText(
+              observation.getName() == null
+                  ? observation.getObservable().getName()
+                  : observation.getName());
+          label.setGraphic(getGraphics(asset));
+          label.setTooltip(new Tooltip(observation.getObservable().getUrn()));
+        }
+        default -> label.setText("?????");
+      }
+    });
   }
 
   public boolean isDark() {
@@ -404,12 +403,15 @@ public enum Theme {
    * from Resources. Text nodes keep literal values (including BBCode-like text) literal.
    */
   public static javafx.scene.text.TextFlow semanticExpression(
-      java.util.List<org.integratedmodelling.klab.api.services.reasoner.objects.StyledKimToken> tokens) {
+      java.util.List<org.integratedmodelling.klab.api.services.reasoner.objects.StyledKimToken>
+          tokens) {
     var flow = new javafx.scene.text.TextFlow();
     flow.setTextAlignment(TextAlignment.LEFT);
     org.integratedmodelling.klab.api.services.reasoner.objects.StyledKimToken previous = null;
     for (var token : tokens) {
-      if (previous != null && token.isNeedsWhitespaceBefore() && previous.isNeedsWhitespaceAfter()) {
+      if (previous != null
+          && token.isNeedsWhitespaceBefore()
+          && previous.isNeedsWhitespaceAfter()) {
         flow.getChildren().add(new javafx.scene.text.Text(" "));
       }
       var text = new javafx.scene.text.Text(token.getValue());
@@ -423,10 +425,16 @@ public enum Theme {
       var font = token.getFont();
       boolean bold = font == KimStyle.FontStyle.BOLD || font == KimStyle.FontStyle.BOLD_ITALIC;
       boolean italic = font == KimStyle.FontStyle.ITALIC || font == KimStyle.FontStyle.BOLD_ITALIC;
-      text.setStyle(text.getStyle() + " -fx-font-weight: " + (bold ? "bold" : "normal")
-          + "; -fx-font-style: " + (italic ? "italic" : "normal") + ";");
+      text.setStyle(
+          text.getStyle()
+              + " -fx-font-weight: "
+              + (bold ? "bold" : "normal")
+              + "; -fx-font-style: "
+              + (italic ? "italic" : "normal")
+              + ";");
       if (token.getDescription() != null && !token.getDescription().isBlank()) {
-        var documentation = BBCodeParser.createLayout(BBCodeNodeRenderer.fromMarkdown(token.getDescription()));
+        var documentation =
+            BBCodeParser.createLayout(BBCodeNodeRenderer.fromMarkdown(token.getDescription()));
         documentation.setPrefWidth(360);
         documentation.setMaxWidth(360);
         var tooltip = new Tooltip();
@@ -446,8 +454,9 @@ public enum Theme {
     } else if (asset instanceof RuntimeAsset runtimeAsset) {
       // TODO all real chances first
       if (asset instanceof Observation observation) {
-        var semantics = Branding.conceptDescription(
-            observation.getObservable(), Branding.DescriptionStyle.SHORTEST);
+        var semantics =
+            Branding.conceptDescription(
+                observation.getObservable(), Branding.DescriptionStyle.SHORTEST);
         var name = observation.getName();
         return name == null || name.isBlank() ? semantics : name + " (" + semantics + ")";
       } else if (asset instanceof Cohort cohort) {
@@ -470,8 +479,7 @@ public enum Theme {
       } else if (asset instanceof Actuator) {
         return "Actuator"; // TODO
       } else if (asset instanceof Activity activity) {
-        return ActivityPresentation.type(activity)
-            + " activity"; // TODO improve
+        return ActivityPresentation.type(activity) + " activity"; // TODO improve
       }
       return "CARAJO " + asset;
     }
@@ -481,8 +489,10 @@ public enum Theme {
 
   public static String getLabel(NavigableAsset asset, String name) {
     var metadata = asset.localMetadata();
-    var label = repositoryStatusPrefix(
-        metadata.get(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.class)) + name;
+    var label =
+        repositoryStatusPrefix(
+                metadata.get(NavigableAsset.REPOSITORY_STATUS_KEY, RepositoryState.Status.class))
+            + name;
     if (asset instanceof Project) {
       var branch = metadata.get(NavigableAsset.REPOSITORY_CURRENT_BRANCH_KEY, String.class);
       if (branch != null) {
