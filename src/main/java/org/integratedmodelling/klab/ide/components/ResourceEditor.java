@@ -53,6 +53,7 @@ import org.integratedmodelling.klab.api.knowledge.KlabAsset;
 import org.integratedmodelling.klab.api.knowledge.Resource;
 import org.integratedmodelling.klab.api.scope.UserScope;
 import org.integratedmodelling.klab.api.services.ResourcesService;
+import org.integratedmodelling.klab.api.services.resources.PublicationCoordinates;
 import org.integratedmodelling.klab.api.services.resources.ResourceInfo;
 import org.integratedmodelling.klab.api.services.resources.ResourceSet;
 import org.integratedmodelling.klab.api.services.resources.adapters.Adapter;
@@ -95,7 +96,11 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private WaitButton publishButton;
   private ComboBox<PublicationTarget> publicationTarget;
   private TextField intendedEditor;
-  private CheckBox publicationConfirmation;
+  private TextField publicationHost;
+  private TextField publicationCatalog;
+  private TextField publicationNamespace;
+  private TextField publicationResourceId;
+  private Label publicationUrnError;
   private Label publicationStatus;
   private CheckBox editPublishedLocal;
   private Label validationLabel;
@@ -111,10 +116,10 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private volatile List<PublicationTarget> publicationTargets = List.of();
   private final Map<Section, Node> sectionPages = new EnumMap<>(Section.class);
 
-  private record PublicationTarget(ResourcesService service, boolean editor) {
+  private record PublicationTarget(ResourcesService service, String serviceName, boolean editor) {
     @Override
     public String toString() {
-      return service.serviceName();
+      return serviceName;
     }
   }
 
@@ -1027,33 +1032,28 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     publicationTarget = new ComboBox<>();
     publicationTarget.setMaxWidth(Double.MAX_VALUE);
     publicationTarget.getItems().setAll(publicationTargets);
-    publicationTarget
-        .valueProperty()
-        .addListener((observable, oldTarget, newTarget) -> {
-          if (publicationConfirmation != null) publicationConfirmation.setSelected(false);
-          refreshPublicationControls();
-        });
-    if (!publicationTarget.getItems().isEmpty()) {
-      publicationTarget.getSelectionModel().selectFirst();
-    }
-
     intendedEditor = new TextField();
     intendedEditor.setPromptText("Editor identity for the review");
     intendedEditor
         .textProperty()
         .addListener((observable, oldValue, newValue) -> refreshPublicationControls());
 
-    publicationConfirmation =
-        new CheckBox(
-            "I confirm this target and understand that the local copy becomes read-only by default");
-    publicationConfirmation.setWrapText(true);
-    publicationConfirmation
-        .selectedProperty()
-        .addListener((observable, oldValue, newValue) -> refreshPublicationControls());
+    var coordinates = PublicationCoordinates.fromSourceUrn(resource.getUrn());
+    publicationHost = field("", "");
+    publicationHost.setEditable(false);
+    publicationCatalog = field(coordinates.catalog(), "Choose a destination catalog");
+    publicationNamespace = field(coordinates.namespace(), "Enter a namespace");
+    publicationResourceId = field(coordinates.resourceId(), "Enter a resource ID");
+    for (var field : List.of(publicationCatalog, publicationNamespace, publicationResourceId)) {
+      field.textProperty().addListener((observable, oldValue, newValue) -> refreshPublicationControls());
+    }
+    publicationUrnError = new Label();
+    publicationUrnError.getStyleClass().add(Styles.DANGER);
+    publicationUrnError.setWrapText(true);
 
     publishButton = new WaitButton(resourceInfo.isPublished() ? "Re-publish" : "Publish");
     publishButton.getStyleClass().add(Styles.ACCENT);
-    publishButton.setOnActionAsync(this::publishSelectedResource);
+    publishButton.setOnAction(event -> confirmSelectedPublication());
     publishButton
         .stateProperty()
         .addListener((observable, oldState, newState) -> refreshPublicationControls());
@@ -1061,9 +1061,13 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     GridPane form = form();
     addRow(form, 0, "Target service", publicationTarget);
     addRow(form, 1, "Intended editor", intendedEditor);
-    content
-        .getChildren()
-        .addAll(publicationStatus, form, publicationConfirmation, new HBox(8, publishButton));
+    addRow(form, 2, "URN service", publicationHost);
+    addRow(form, 3, "Catalog", publicationCatalog);
+    addRow(form, 4, "Namespace", publicationNamespace);
+    addRow(form, 5, "Resource ID", publicationResourceId);
+    content.getChildren().addAll(publicationStatus, form, publicationUrnError, new HBox(8, publishButton));
+    publicationTarget.valueProperty().addListener((observable, oldTarget, newTarget) -> refreshPublicationControls());
+    publicationTarget.getSelectionModel().selectFirst();
     refreshPublicationControls();
     return content;
   }
@@ -1104,7 +1108,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
                         if (authoritativeUrn == null || authoritativeUrn.isBlank()) {
                           authoritativeUrn =
                               ResourcesService.publicationUrn(
-                                  resource.getUrn(), candidate.serviceName());
+                                  resource.getUrn(), capabilities.getServiceName());
                         }
                         if (candidate.retrieve(authoritativeUrn, Resource.class, scope) != null) {
                           continue;
@@ -1116,6 +1120,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
                     targets.add(
                         new PublicationTarget(
                             candidate,
+                            capabilities.getServiceName(),
                             editor
                                 || capabilities
                                     .getPermissions()
@@ -1151,11 +1156,19 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   }
 
   private void refreshPublicationControls() {
-    if (publicationTarget == null) return;
+    if (publicationTarget == null || publishButton == null) return;
     PublicationTarget selected = publicationTarget.getValue();
     boolean needsEditor = selected != null && !selected.editor();
+    boolean waiting = publishButton.isWaiting();
     intendedEditor.setVisible(needsEditor);
     intendedEditor.setManaged(needsEditor);
+    publicationHost.setText(selected == null ? "" : PublicationCoordinates.serviceComponent(selected.serviceName()));
+    publicationTarget.setDisable(waiting);
+    intendedEditor.setDisable(waiting);
+    for (var field : List.of(publicationCatalog, publicationNamespace, publicationResourceId)) {
+      field.setDisable(selected == null || waiting);
+    }
+    String urnError = validatePublicationCoordinates(selected);
     if (publicationStatus != null) {
       if (service == null || !service.isLocal()) {
         publicationStatus.setText("Only a resource hosted by a local service can be published.");
@@ -1179,45 +1192,80 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
             "The accepted resource will enter tier 1 under review. Local editing will be restricted.");
       }
     }
-    if (publishButton != null) {
-      publishButton.setDisable(
-          validationPending
-              || !validation.valid()
-              || selected == null
-              || resourceInfo.isPublished()
-                  && authoritativeServiceAvailable
-                  && !publicationAdministrator
-              || !publicationConfirmation.isSelected()
-              || needsEditor && intendedEditor.getText().isBlank()
-              || publishButton.isWaiting());
-    }
+    publishButton.setDisable(!canPublishTo(selected) || urnError != null || waiting);
   }
 
-  private CompletableFuture<Boolean> publishSelectedResource() {
+  private boolean canPublishTo(PublicationTarget selected) {
+    return service != null && service.isLocal() && !draft && !validationPending && validation.valid()
+        && selected != null && (selected.editor() || !intendedEditor.getText().isBlank())
+        && (!resourceInfo.isPublished() || !authoritativeServiceAvailable || publicationAdministrator);
+  }
+
+  private PublicationCoordinates publicationCoordinates() {
+    return new PublicationCoordinates(publicationCatalog.getText(), publicationNamespace.getText(),
+        publicationResourceId.getText());
+  }
+
+  private String validatePublicationCoordinates(PublicationTarget selected) {
+    var coordinates = publicationCoordinates();
+    String catalogError = selected == null ? null : coordinates.catalogError();
+    String namespaceError = selected == null ? null : PublicationCoordinates.componentError(coordinates.namespace());
+    String idError = selected == null ? null : PublicationCoordinates.componentError(coordinates.resourceId());
+    publicationCatalog.pseudoClassStateChanged(Styles.STATE_DANGER, catalogError != null);
+    publicationNamespace.pseudoClassStateChanged(Styles.STATE_DANGER, namespaceError != null);
+    publicationResourceId.pseudoClassStateChanged(Styles.STATE_DANGER, idError != null);
+    String error = catalogError != null ? "Catalog — " + catalogError
+        : namespaceError != null ? "Namespace — " + namespaceError
+        : idError != null ? "Resource ID — " + idError : null;
+    publicationUrnError.setText(error);
+    publicationUrnError.setVisible(error != null);
+    publicationUrnError.setManaged(error != null);
+    return error;
+  }
+
+  private void confirmSelectedPublication() {
     validateResourceNow();
-    PublicationTarget selected = publicationTarget == null ? null : publicationTarget.getValue();
-    if (service == null
-        || !service.isLocal()
-        || draft
-        || !validation.valid()
-        || selected == null
-        || !publicationConfirmation.isSelected()
-        || !selected.editor() && intendedEditor.getText().isBlank()) {
-      refreshPublicationControls();
-      return CompletableFuture.completedFuture(false);
-    }
+    PublicationTarget selected = publicationTarget.getValue();
+    if (!canPublishTo(selected) || validatePublicationCoordinates(selected) != null) return;
+    var coordinates = publicationCoordinates();
+    String destinationUrn = coordinates.urn(selected.serviceName());
+
+    Alert confirmation = new Alert(Alert.AlertType.WARNING);
+    if (publishButton.getScene() != null) confirmation.initOwner(publishButton.getScene().getWindow());
+    confirmation.setTitle("Confirm publication");
+    confirmation.setHeaderText("Submit this resource for review?");
+    confirmation.setContentText(destinationUrn
+        + "\n\nYou can’t edit the URN after submission. The local copy becomes read-only by default.");
+    ButtonType back = new ButtonType("Back", ButtonBar.ButtonData.CANCEL_CLOSE);
+    ButtonType confirm = new ButtonType("Publish", ButtonBar.ButtonData.OK_DONE);
+    confirmation.getButtonTypes().setAll(back, confirm);
+    ((Button) confirmation.getDialogPane().lookupButton(confirm)).setDefaultButton(false);
+    ((Button) confirmation.getDialogPane().lookupButton(back)).setDefaultButton(true);
+    if (confirmation.showAndWait().orElse(back) != confirm
+        || !selected.equals(publicationTarget.getValue()) || !canPublishTo(selected)) return;
+
+    publishSelectedResource(selected, coordinates, destinationUrn);
+  }
+
+  private void publishSelectedResource(
+      PublicationTarget selected, PublicationCoordinates coordinates, String destinationUrn) {
     String sourceUrn = resource.getUrn();
     String editorName = selected.editor() ? null : intendedEditor.getText().strip();
     AtomicReference<String> authoritativeUrn = new AtomicReference<>();
-    return CompletableFuture.supplyAsync(
+    publishButton.showWaiting();
+    CompletableFuture.supplyAsync(
             () -> {
               UserScope scope = KlabIDEController.instance().user();
               Resource stored =
                   service.prepareResourcePublication(
-                      sourceUrn, selected.service().serviceName(), scope);
+                      sourceUrn, selected.serviceName(), coordinates, scope);
               if (stored == null)
                 throw new IllegalStateException(
-                    "The local service could not prepare the saved resource");
+
+                    "The local service could not prepare the saved resource for the chosen URN");
+              if (!destinationUrn.equals(stored.getUrn())) {
+                throw new IllegalStateException("The local service prepared a different destination URN");
+              }
               var validationErrors =
                   stored.getNotifications().stream()
                       .filter(
@@ -1259,7 +1307,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
                 resourceInfo.setAuthoritativeResourceUrn(authoritativeUrn.get());
                 resourceInfo.setPublicationTimestamp(System.currentTimeMillis());
                 authoritativeServiceAvailable = true;
-                publicationConfirmation.setSelected(false);
+                publishButton.showSucceeded();
                 if (editPublishedLocal != null) {
                   editPublishedLocal.setVisible(true);
                   editPublishedLocal.setManaged(true);
@@ -1269,9 +1317,10 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
                 KlabIDEController.instance()
                     .handleNotification(
                         Notification.info(
-                            "Resource published to " + selected.service().serviceName()));
+                            "Resource published to " + selected.serviceName()));
                 discoverPublicationTargets();
               } else if (failure != null) {
+                publishButton.showFailed();
                 notifyError("Resource could not be published: " + failure.getMessage());
               }
               refreshPublicationControls();
@@ -1760,7 +1809,9 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private static void addRow(GridPane grid, int row, String label, Node field) {
     GridPane.setHgrow(field, Priority.ALWAYS);
     if (field instanceof Region region) region.setMaxWidth(Double.MAX_VALUE);
-    grid.add(new Label(label), 0, row);
+    Label caption = new Label(label);
+    caption.setLabelFor(field);
+    grid.add(caption, 0, row);
     grid.add(field, 1, row);
   }
 
