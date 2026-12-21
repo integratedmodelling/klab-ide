@@ -239,6 +239,12 @@ public class ServicePageViewComponent extends VBox {
     var submitButton = new WaitButton("Submit");
     submitButton.setOnAction(
         () -> {
+          if (file.get() != null && service instanceof org.integratedmodelling.klab.api.services.ResourcesService owner
+              && org.integratedmodelling.klab.api.services.resources.TableDraft.supports(schema.getAdapter())) {
+            var selected = file.get();
+            Platform.runLater(() -> KlabIDEController.instance().openTableFile(owner,schema.getAdapter(),selected));
+            return true;
+          }
           var asset = file.get() == null ? schema.asset(userInput) : schema.asset(file.get());
           if (asset.isEmpty()) {
             KlabIDEController.instance()

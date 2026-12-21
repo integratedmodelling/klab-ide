@@ -59,6 +59,7 @@ import org.integratedmodelling.klab.api.services.resources.ResourceSet;
 import org.integratedmodelling.klab.api.services.resources.adapters.Adapter;
 import org.integratedmodelling.klab.api.services.resources.impl.AttributeImpl;
 import org.integratedmodelling.klab.api.services.resources.impl.ResourceImpl;
+import org.integratedmodelling.klab.api.services.resources.TableDraft;
 import org.integratedmodelling.klab.api.services.resources.workflow.WorkflowParticipant;
 import org.integratedmodelling.klab.api.services.resources.workflow.WorkflowRole;
 import org.integratedmodelling.klab.api.services.runtime.Notification;
@@ -84,6 +85,11 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   private final ResourceInfo resourceInfo;
   private boolean draft;
   private final ResourceImpl resource;
+  private TableEditorPane tablePane;
+  private String storedVersion;
+  private long storedTimestamp;
+  private File storedTableFile;
+  private Runnable refreshTableOverview;
   private final Map<Resource, Section> markerSections = new IdentityHashMap<>();
   private final Map<Section, Resource> sectionMarkers = new EnumMap<>(Section.class);
   private final Map<Section, String> sectionLabels = new EnumMap<>(Section.class);
@@ -149,6 +155,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     this.pendingPermissions = this.persistedPermissions;
     setEditedAsset(this.resource);
     this.adapters = discoverAdapters(service);
+    if (table()) rememberTableRevision();
     validationDelay.setOnFinished(event -> validateResourceNow());
     initializeSections();
     validateResourceNow();
@@ -157,6 +164,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
 
   public void open() {
     edit(resource);
+    if (draft && table()) edit(sectionMarkers.get(Section.PARAMETERS));
   }
 
   public Resource getResource() {
@@ -272,7 +280,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     sectionLabels.put(Section.OVERVIEW, "Resource");
     sectionLabels.put(Section.GEOMETRY, "Geometry and time");
     sectionLabels.put(Section.INTERFACE, "Data interface");
-    sectionLabels.put(Section.PARAMETERS, "Adapter parameters");
+    sectionLabels.put(Section.PARAMETERS, table() ? "Table setup" : "Adapter parameters");
     sectionLabels.put(Section.METADATA, "Metadata");
     sectionLabels.put(Section.LICENSE, "License and usage");
     sectionLabels.put(Section.PUBLICATION, "Publication");
@@ -390,6 +398,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
           case FILES -> filesPage();
           case HISTORY -> historyPage();
         };
+    if (table() && (section == Section.GEOMETRY || section == Section.INTERFACE)) page.setDisable(true);
     sectionPages.put(section, page);
     return page;
   }
@@ -433,13 +442,27 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
           validateResource();
         });
     setEditable(identity, canEdit());
+    if (table()) {
+      type.setDisable(true);
+      urn.setEditable(draft && canEdit());
+      refreshTableOverview = () -> {
+        urn.setText(resource.getUrn());
+        urn.setEditable(draft && canEdit());
+        version.setText(resource.getVersion().toString());
+        type.setValue(resource.getType());
+      };
+      var guidance = new Label("Table setup defines the output and coverage. Complete Metadata and License and usage before saving. "
+          + "Save new version increases the last version number unless you enter a newer version.");
+      guidance.setWrapText(true);
+      content.getChildren().add(guidance);
+    }
     HBox cards = new HBox(10);
     GeometryCard geometry = new GeometryCard(resource.getGeometry(), true);
     geometry.setMinWidth(260);
     geometry.setMaxWidth(Double.MAX_VALUE);
     MetadataCard metadata =
         new MetadataCard(
-            resource.getMetadata(),
+            table() ? visibleMetadata() : resource.getMetadata(),
             new MetadataCard.Options()
                 .title("Metadata")
                 .emptyTitle("Metadata have not been entered"),
@@ -748,7 +771,42 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     validateResource();
   }
 
+  private boolean table() { return TableDraft.supports(resource.getAdapterType()); }
+
+  private File tableAttachment() {
+    if (resource.getLocalFiles().isEmpty()) return null;
+    File file = resource.getLocalFiles().getFirst();
+    return draft || !file.equals(storedTableFile) ? file : null;
+  }
+
+  private void refreshTable() {
+    if (tablePane == null) return;
+    tablePane.show(resource, draft, canEdit(), values -> {
+      if (!canEdit() || busy) return;
+      resource.getParameters().putAll(values);
+      validateResource();
+    }, (request, file) -> service.previewTable(request, file, KlabIDEController.instance().user()),
+        tableAttachment());
+  }
+
+  private void rememberTableRevision() {
+    storedVersion = resource.getVersion() == null ? null : resource.getVersion().toString();
+    storedTimestamp = resource.getTimestamp();
+    storedTableFile = resource.getLocalFiles().isEmpty() ? null : resource.getLocalFiles().getFirst();
+  }
+
+  private Metadata visibleMetadata() {
+    Metadata values = Metadata.create(resource.getMetadata());
+    if (table()) values.keySet().removeIf(k -> k.startsWith("table:") || k.startsWith("im:resourceProfile"));
+    return values;
+  }
+
   private Node parametersPage() {
+    if (table()) {
+      tablePane = new TableEditorPane();
+      refreshTable();
+      return tablePane;
+    }
     VBox content =
         page("Adapter parameters", "The selected adapter defines this parameterization contract");
     AdapterDescriptor descriptor = selectedAdapter();
@@ -852,7 +910,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   }
 
   private MetadataCard additionalMetadataCard() {
-    Metadata additional = Metadata.create(resource.getMetadata());
+    Metadata additional = visibleMetadata();
     for (String key :
         List.of(
             Metadata.DC_LABEL,
@@ -1384,7 +1442,8 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
             setText(
                 empty || file == null
                     ? null
-                    : (file.isFile() && file.canRead() ? "✓ " : "! ") + file.getAbsolutePath());
+                  : table() ? file.getName()
+                  : (file.isFile() && file.canRead() ? "✓ " : "! ") + file.getAbsolutePath());
           }
         });
     UploadBox upload =
@@ -1392,6 +1451,26 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
             Configuration.INSTANCE.getTemporaryDataPath().toString(),
             "Drop ancillary files, source data or documentation",
             file -> {
+              if (table()) {
+                Platform.runLater(() -> {
+                  if (!canEdit() || busy) return;
+                  if (!TableDraft.accepts(resource.getAdapterType(),file.getName())) {
+                    notifyError("Choose a matching CSV or Excel file.");
+                    return;
+                  }
+                  resource.setLocalFiles(new ArrayList<>(List.of(file)));
+                  files.getItems().setAll(file);
+                  var source = resource.getParameters().get("source",String.class);
+                  if (source != null) {
+                    var json = org.integratedmodelling.common.utils.Utils.Json.parseObject(source,Map.class);
+                    if (json.remove("file") != null)
+                      resource.getParameters().put("source",org.integratedmodelling.common.utils.Utils.Json.asString(json));
+                  }
+                  refreshTable();
+                  validateResource();
+                });
+                return;
+              }
               if (!resource.getLocalFiles().contains(file)) resource.getLocalFiles().add(file);
               Platform.runLater(() -> files.getItems().setAll(resource.getLocalFiles()));
               validateResource();
@@ -1411,7 +1490,11 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
       files.getItems().setAll(resource.getLocalFiles());
       validateResource();
     });
-    content.getChildren().addAll(upload, remove, files);
+    if (table()) {
+      if (!TableDraft.accepts(resource.getAdapterType(),null) && canEdit())
+        content.getChildren().addAll(new Label("Choose a file to replace the current table."), upload);
+      content.getChildren().add(files);
+    } else content.getChildren().addAll(upload, remove, files);
     VBox.setVgrow(files, Priority.ALWAYS);
     if (!canEdit()) upload.setDisable(true);
     return content;
@@ -1469,6 +1552,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
   }
 
   private void refreshValidationControls() {
+    if (tablePane != null) tablePane.setDisable(busy);
     if (saveButton != null)
       saveButton.setDisable(
           validationPending
@@ -1559,10 +1643,28 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
     ResourceImpl submitted = copy(resource);
     submitted.setTimestamp(System.currentTimeMillis());
     submitted.setServiceId(service.serviceId());
+    var tableFile = table() ? tableAttachment() : null;
+    if (table() && canEdit() && !draft && !temporary
+        && submitted.getVersion().toString().equals(storedVersion)) {
+      var current = submitted.getVersion();
+      submitted.setVersion(Version.create(current.getMajor() + "." + current.getMinor() + "." + (current.getBuild()+1)));
+    }
+    var tableEdit = table() && canEdit() ? new TableDraft.Save(
+        new TableDraft(submitted.getAdapterType(),draft ? null : submitted.getUrn(),
+            TableEditorPane.parameters(submitted),null),
+        submitted.getUrn(),submitted.getVersion().toString(),submitted.getLocalName(),
+        new java.util.LinkedHashMap<>(visibleMetadata()),storedVersion,storedTimestamp,temporary) : null;
     Task<Resource> task =
         new Task<>() {
           @Override
           protected Resource call() throws Exception {
+            if (tableEdit != null) {
+              var user = KlabIDEController.instance().user();
+              var results = List.of(service.saveTable(tableEdit,tableFile,user));
+              ensureSubmissionSucceeded(results);
+              return Objects.requireNonNull(service.retrieve(authoritativeUrn(results),Resource.class,user),
+                  "Table saved but the new version could not be loaded");
+            }
             if (draft) {
               Future<ResourceSet> future =
                   service.importResource(submitted, KlabIDEController.instance().user());
@@ -1589,6 +1691,11 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
       if (temporary && (resourceInfo.getStage() == null || draft))
         resourceInfo.setStage(ResourceInfo.Stage.STAGING);
       draft = false;
+      if (table()) {
+        rememberTableRevision();
+        if (refreshTableOverview != null) refreshTableOverview.run();
+        refreshTable();
+      }
       if (saveButton != null) saveButton.setText("Save new version");
       discoverPublicationTargets();
       validateResourceNow();
@@ -1645,6 +1752,7 @@ public class ResourceEditor extends EditorPage<Resource, Resource> {
               ? canEditMetadata()
               : canEdit());
     }
+    if (table()) refreshTable();
     if (editPublishedLocal != null) editPublishedLocal.setDisable(false);
     refreshValidationControls();
   }

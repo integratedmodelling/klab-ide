@@ -85,7 +85,17 @@ public final class ResourceEditorValidator {
     validateAttributes(resource.getOutputs(), "output", issues);
     validateParameters(resource, adapterParameters, issues);
     validateMetadata(resource.getMetadata(), issues);
-    validateFiles(resource.getLocalFiles(), issues);
+    if (org.integratedmodelling.klab.api.services.resources.TableDraft.supports(resource.getAdapterType())) {
+      var files = resource.getLocalFiles();
+      if (files.size() > 1 || !org.integratedmodelling.klab.api.services.resources.TableDraft.accepts(
+          resource.getAdapterType(),files.isEmpty()?null:files.getFirst().getName()))
+        issues.add(new Issue(Section.FILES,"file","Choose one matching table file. Live sources take no files."));
+      for (String key : List.of("source","mode","mapping")) {
+        if (java.util.Objects.toString(resource.getParameters().get(key),"").isBlank()
+            && issues.stream().noneMatch(issue -> key.equals(issue.field())))
+          issues.add(new Issue(Section.PARAMETERS,key,"Complete " + key + " in Table setup"));
+      }
+    } else validateFiles(resource.getLocalFiles(), issues);
     return new Result(issues);
   }
 

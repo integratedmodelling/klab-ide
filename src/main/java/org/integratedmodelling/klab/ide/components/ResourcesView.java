@@ -44,6 +44,7 @@ import org.integratedmodelling.klab.api.services.Resolver;
 import org.integratedmodelling.klab.api.services.ResourcesService;
 import org.integratedmodelling.klab.api.services.resources.ResourceInfo;
 import org.integratedmodelling.klab.api.services.resources.impl.ResourceImpl;
+import org.integratedmodelling.klab.api.services.resources.TableDraft;
 import org.integratedmodelling.klab.api.services.runtime.Notification;
 import org.integratedmodelling.klab.api.services.runtime.extension.AdapterDescriptor;
 import org.integratedmodelling.klab.ide.KlabIDEController;
@@ -343,6 +344,46 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
     return completion;
   }
 
+  public void openTableFile(ResourcesService service, String adapter, java.io.File file) {
+    if (!service.isLocal() || !TableDraft.accepts(adapter,file.getName())) {
+      KlabIDEController.instance().handleNotification(Notification.error(
+          "Choose the matching table file on a local Resources service."));
+      return;
+    }
+    var name = file.getName().replaceFirst("[.][^.]+$", "").toLowerCase(java.util.Locale.ROOT)
+        .replaceAll("[^a-z0-9._-]", "_");
+    var owner = KlabIDEController.instance().user().getUser().getUsername()
+        .toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9._-]", "_");
+    var resource = new ResourceImpl();
+    resource.setUrn(service.serviceName()+":"+owner+":tables:"+name);
+    resource.setServiceId(service.serviceId());
+    resource.setAdapterType(adapter);
+    resource.setLocalFiles(new ArrayList<>(List.of(file)));
+    resource.setTimestamp(System.currentTimeMillis());
+    openTableDraft(service,resource);
+  }
+
+  private void openTableDraft(ResourcesService service, ResourceImpl resource) {
+    resource.setVersion(Version.create("1.0.0"));
+    resource.setGeometry(Geometry.create("1"));
+    resource.setType(Artifact.Type.NUMBER);
+    resource.getParameters().putAll(java.util.Map.of("source","{}", "mode","quality", "profiles","{}"));
+    var info = new ResourceInfo();
+    info.setUrn(resource.getUrn());
+    info.setServiceId(service.serviceId());
+    info.setKnowledgeClass(KlabAsset.KnowledgeClass.RESOURCE);
+    info.setRights(ResourcePrivileges.create(KlabIDEController.instance().user()));
+    info.getPermissions()
+        .addAll(
+            List.of(
+                CRUDOperation.READ,
+                CRUDOperation.CREATE,
+                CRUDOperation.UPDATE,
+                CRUDOperation.UPDATE_METADATA,
+                CRUDOperation.DELETE));
+    openResourceEditor(service,resource,info,true);
+  }
+
   private void addResource() {
     resourceDialog = createResourceDialog();
     updateBrowser();
@@ -421,10 +462,11 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
         () -> {
           var service = serviceSelector.getValue();
           var adapter = adapterSelector.getValue();
+          boolean table = adapter != null && TableDraft.supports(adapter.getName());
           String urn =
               service == null
                   ? ""
-                  : service.serviceId()
+                  : (table ? service.serviceName() : service.serviceId())
                       + ":"
                       + originator.getText().strip().toLowerCase(java.util.Locale.ROOT)
                       + ":"
@@ -433,7 +475,14 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
                       + resourceId.getText().strip().toLowerCase(java.util.Locale.ROOT);
           urnPreview.setText(urn);
           boolean requiresUpload = adapterRequiresUpload(adapter);
-          uploadHint.setText(
+          var files = uploadBox.getUploadedFiles();
+          boolean live = table && TableDraft.accepts(adapter.getName(), null);
+          uploadBox.setVisible(!live);
+          uploadBox.setManaged(!live);
+          uploadHint.setText(table
+              ? live ? "Choose an approved connection in Table setup. No file is needed."
+                  : "Choose one matching CSV or Excel file. Review columns in Table setup before saving."
+              :
               requiresUpload
                   ? "This adapter imports data: add its primary file before continuing."
                   : "This adapter can be parameterized without a file. Upload is optional and can also be used for documentation or ancillary data.");
@@ -443,7 +492,9 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
                   || !validUrnPart(originator.getText())
                   || !validUrnPart(namespace.getText())
                   || !validUrnPart(resourceId.getText())
-                  || (requiresUpload && uploadBox.getUploadedFiles().isEmpty()));
+                  || (table ? !live && (files.size()!=1 ||
+                      !TableDraft.accepts(adapter.getName(),files.getFirst().getName()))
+                      : requiresUpload && files.isEmpty()));
         };
     dialogUpdater.set(update);
 
@@ -462,6 +513,8 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
 
     accept.setOnAction(
         event -> {
+          update.run();
+          if (accept.isDisabled()) return;
           var service = serviceSelector.getValue();
           var adapter = adapterSelector.getValue();
           var resource = new ResourceImpl();
@@ -473,6 +526,15 @@ public class ResourcesView extends BrowsablePage<ResourceEditor, Resource> {
           resource.setType(Artifact.Type.NUMBER);
           resource.setGeometry(Geometry.UNIVERSAL);
           resource.setLocalFiles(new ArrayList<>(uploadBox.getUploadedFiles()));
+          if (TableDraft.supports(adapter.getName())) {
+            if (TableDraft.accepts(adapter.getName(),null)) resource.getLocalFiles().clear();
+            uploadBox.dispose();
+            resourceDialog = null;
+            updateBrowser();
+            hideBrowser();
+            openTableDraft(service,resource);
+            return;
+          }
           var info = new ResourceInfo();
           info.setUrn(resource.getUrn());
           info.setServiceId(service.serviceId());

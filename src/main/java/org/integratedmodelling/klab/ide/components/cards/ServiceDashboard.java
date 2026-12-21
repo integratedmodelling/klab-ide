@@ -444,6 +444,12 @@ public class ServiceDashboard extends BaseAssetViewComponent {
     var submit = new WaitButton("Submit");
     submit.setOnActionAsync(
         () -> {
+          if (file.get() != null && service instanceof org.integratedmodelling.klab.api.services.ResourcesService owner
+              && org.integratedmodelling.klab.api.services.resources.TableDraft.supports(schema.getAdapter())) {
+            var selected = file.get();
+            Platform.runLater(() -> KlabIDEController.instance().openTableFile(owner,schema.getAdapter(),selected));
+            return CompletableFuture.completedFuture(true);
+          }
           var asset = file.get() == null ? schema.asset(userInput) : schema.asset(file.get());
           if (asset.isEmpty()) {
             KlabIDEController.instance()

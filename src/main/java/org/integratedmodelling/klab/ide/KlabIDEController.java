@@ -270,6 +270,11 @@ public class KlabIDEController implements UIView, ServicesView, RuntimeView, Mod
     if (resourcesView != null) resourcesView.updateBrowser();
   }
 
+  public void openTableFile(ResourcesService service, String adapter, java.io.File file) {
+    selectView(View.RESOURCES);
+    resourcesView.openTableFile(service, adapter, file);
+  }
+
   public void openLocalResource(ResourcesService service, String urn) {
     selectView(View.RESOURCES);
     resourcesView.openLocalResource(service, urn);
