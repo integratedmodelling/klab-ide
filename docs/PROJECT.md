@@ -72,9 +72,30 @@ has been approved for the authority's codelist.
 ## Work with Git
 
 Open the project's **Team** menu for the repository operations offered by its
-service. Use **Add to version control...** for an untracked project. Save source
-drafts before committing or publishing; saving to Resources and committing/pushing
-to the origin repository are separate operations.
+service. Save source drafts before committing or publishing. Saving to Resources
+and pushing to the origin repository are separate operations.
+
+### Share a new project on GitHub
+
+1. Save your changes and check the project for sensitive files. Include a
+   `.gitignore` for files you want to keep out of the initial commit.
+2. Right-click the untracked project and choose **Team → Share on GitHub…**.
+   This requires administrator access to the hosting Resources service.
+3. Choose a [Git access token](SERVICES.md#administer-credential-sets) registered
+   for `https://github.com` on that service. A local service can also use its
+   installed Git credential helper. The credential needs permission to create
+   the repository and push its contents.
+4. Choose your account or an organization. If an organization is missing from
+   the list, type its GitHub name. Check the destination and visibility. The
+   repository uses the project name and defaults to private.
+5. Once the name check succeeds, choose **Create and push**. Resources creates
+   the repository, commits the saved files, pushes the default branch and
+   records the origin. It refuses to attach to an existing repository.
+
+If GitHub rejects the push after creation, the local commit and origin remain.
+Check your permissions and retry publication from **Team**.
+
+### Work with a tracked project
 
 Branch switching presents **Commit and switch branch**: select an existing branch
 or enter a new name. **Merge branch** selects an existing branch to merge into

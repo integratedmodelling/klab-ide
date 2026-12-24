@@ -698,7 +698,11 @@ public class WorkspaceEditor extends EditorPage<NavigableWorkspace, NavigableAss
 
     if (project.getRepositoryState().getOverallStatus() == RepositoryState.Status.UNTRACKED) {
 
-      var newProject = new MenuItem("Add to version control...");
+      var newProject = new MenuItem("Share on GitHub…",
+          new IconLabel(MaterialDesign.MDI_GIT, 16, THEME_ICON_COLOR));
+      newProject.setOnAction(event -> new GitHubShareDialog(
+          getScene().getWindow(), service, project.getUrn(), KlabIDEController.instance().user(),
+          changes -> KlabIDEController.instance().handleResultSets(changes)).show());
       teamMenu.getItems().add(newProject);
 
     } else {
