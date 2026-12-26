@@ -52,8 +52,10 @@ class SemanticComposerTest {
         var card = (org.integratedmodelling.klab.ide.components.cards.ObservableCard)
             ((javafx.scene.layout.VBox) composer.lookup("#semantic-card")).getChildren().getFirst();
         var content = (javafx.scene.layout.VBox) card.getCenter();
-        assertTrue(content.getChildren().stream().anyMatch(n -> n instanceof Label l
-            && "Tree documentation".equals(l.getText())));
+        var documentation = content.lookup(".concept-documentation");
+        assertNotNull(documentation);
+        assertTrue(documentation.lookupAll("Text").stream().anyMatch(n -> n instanceof Text text
+            && text.getText().contains("Tree documentation")));
         assertTrue(content.getChildren().stream().anyMatch(HBox.class::isInstance));
         press(query(composer), KeyCode.BACK_SPACE);
         release(query(composer), KeyCode.BACK_SPACE);
@@ -102,6 +104,68 @@ class SemanticComposerTest {
       assertEquals("Forest", fx(() -> query(composer).getText()));
     } finally {
       releaseSearch.complete(null);
+      fx(() -> { composer.close(); return null; });
+    }
+  }
+
+  @Test void observeRequiresAnExecutableVersionedScalarPreview() {
+    var reply = new SemanticSearchResponse(42, 1);
+    var result = new org.integratedmodelling.common.knowledge.ObservableImpl();
+    var value = new org.integratedmodelling.klab.api.knowledge.ValueExpression.Operand(
+        org.integratedmodelling.klab.api.knowledge.ValueExpression.Kind.NUMBER, "2", "2", null, null);
+    result.setValueExpression(new org.integratedmodelling.klab.api.knowledge.ValueExpression(
+        1, "test:Height times 2", List.of(
+            new org.integratedmodelling.klab.api.knowledge.ValueExpression.Operation("semantics", 0,
+                org.integratedmodelling.klab.api.lang.ValueOperator.TIMES, value, -1, 0))));
+    reply.setObservable(result);
+    reply.setComplete(true);
+    reply.setExecutable(true);
+    reply.setValueExpressionVersion(0);
+    assertFalse(SemanticComposer.canObserve(reply));
+    reply.setValueExpressionVersion(1);
+    assertTrue(SemanticComposer.canObserve(reply));
+    reply.setExecutable(false);
+    assertFalse(SemanticComposer.canObserve(reply));
+  }
+
+  @Test void valueOperandsExplainTheOwnerAndOnlyEditorsCanExportThePreview() throws Exception {
+    var reply = new SemanticSearchResponse(42, 1);
+    reply.setValueExpressionVersion(1);
+    reply.setAcceptsValue(true);
+    reply.setExpectation(new SemanticSearchResponse.ValueExpectation(">", "economics:MarketValue",
+        List.of("QUANTITY"), "CURRENCY", "infrastructure:Building", 2, "Complete the operand, then close )"));
+    var prompt = SemanticComposer.assistance(reply);
+    assertTrue(prompt.contains("2000000.EUR@2015"));
+    assertTrue(prompt.contains("infrastructure:Building"));
+    assertTrue(prompt.contains(")"));
+    reply.setExpectation(new SemanticSearchResponse.ValueExpectation(">", "probability of earth:Flood",
+        List.of("NUMBER"), "PROBABILITY", null, 1, "Complete the operand"));
+    assertTrue(SemanticComposer.assistance(reply).contains("0 to 1"));
+    assertFalse(SemanticComposer.canObserve(reply));
+
+    var fake = new FakeSearch();
+    for (String part : List.of("presence of", "(", "infrastructure:Building", "whose",
+        "economics:MarketValue", ">", "2000000.EUR@2015", ")", "where", "probability of", "earth:Flood", ">", "0.7"))
+      fake.code.add(token(part));
+    fake.after = (request, state) -> {
+      state.setValueExpressionVersion(1);
+      state.setComplete(true);
+      state.setExecutable(false);
+    };
+    var composer = fx(() -> new SemanticComposer(() -> fake.reasoner(),
+        o -> CompletableFuture.completedFuture(null), () -> {}));
+    try {
+      ready(composer);
+      assertEquals(1, fake.requests.getFirst().getValueExpressionVersion());
+      fx(() -> {
+        var submit = (Button) composer.lookup("#semantic-continue");
+        assertFalse(submit.isDisabled());
+        composer.forObservation();
+        assertTrue(submit.isDisabled());
+        assertFalse(((Button) composer.lookup("#semantic-copy")).isDisabled());
+        return null;
+      });
+    } finally {
       fx(() -> { composer.close(); return null; });
     }
   }

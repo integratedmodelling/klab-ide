@@ -220,7 +220,7 @@ public class DigitalTwinControlPanel extends BorderPane implements DigitalTwinVi
                 });
               },
               dismiss, null, Duration.seconds(30),
-              () -> AuthorityBrowser.Source.load(KlabIDEController.scope())), () -> {});
+              () -> AuthorityBrowser.Source.load(KlabIDEController.scope())).forObservation(), () -> {});
         });
     conceptButton.getStyleClass().addAll(Styles.FLAT, Styles.BUTTON_CIRCLE);
     HBox.setHgrow(searchArea, Priority.ALWAYS);

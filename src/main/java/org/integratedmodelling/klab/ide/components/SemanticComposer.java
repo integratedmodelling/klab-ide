@@ -61,6 +61,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
   private int queryRevision;
   private int requestId;
   private boolean closed, updating, busy, submitting;
+  private boolean requireExecutable;
   private boolean queryQueued, matchesCurrent, stateUncertain, sessionLost;
   private int pendingUndo;
   private boolean parenthesisKeyHeld, backspaceKeyHeld, enterKeyHeld, spaceConfirmationHeld;
@@ -277,7 +278,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
     debounce.setOnFinished(e -> search());
     query.setOnAction(
         e -> {
-          if (!authorityMode() && idle() && response.isAcceptsValue())
+          if (!authorityMode() && idle() && literalInput())
             send(SemanticSearchRequest.Mode.VALUE, null);
         });
     // Filters run before TextField's own editing behavior; structural keys never enter the query
@@ -292,7 +293,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
           }
           if ((!"(".equals(character) && !")".equals(character))
               || authorityMode()
-              || (response != null && response.isAcceptsValue())) return;
+              || (response != null && literalInput())) return;
           e.consume();
           if (parenthesisKeyHeld) return;
           parenthesisKeyHeld = true;
@@ -410,7 +411,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
                 && !e.isMetaDown()
                 && !e.isShiftDown()) {
               if (idle()) {
-                if (!authorityMode() && response.isAcceptsValue())
+                if (!authorityMode() && literalInput())
                   send(SemanticSearchRequest.Mode.VALUE, null);
                 else if (!query.getText().isBlank()
                     && query.getCaretPosition() == query.getLength()
@@ -469,7 +470,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
               || sameToken(
                   text, AuthorityIdentitySyntax.encode(authorities.authority(), identity.getId())));
     }
-    if (response.isAcceptsValue() || !matchesCurrent) return false;
+    if (literalInput() || !matchesCurrent) return false;
     var match = results.getSelectionModel().getSelectedItem();
     return match != null && (sameToken(text, match.getName()) || sameToken(text, match.getId()));
   }
@@ -501,6 +502,8 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
     int revision = queryRevision;
     var request = new SemanticSearchRequest();
     request.setRequestId(++requestId);
+    request.setValueExpressionVersion(1);
+    if (response != null) request.setMatchesRequestId(response.getRequestId());
     request.setSearchId(searchId);
     request.setSearchMode(mode);
     request.setQueryString(query.getText());
@@ -508,7 +511,6 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
     if (mode == SemanticSearchRequest.Mode.IDENTITY) {
       request.setAuthority(authorities.authority());
       request.setIdentityCode(authorities.selected().getId());
-      request.setMatchesRequestId(response.getRequestId());
       // Retain the selected row and documentation while this edit is being confirmed.
       // A transport timeout does not mean that the server rejected the identity.
       unconfirmedIdentity = new UnconfirmedIdentity(request, revision);
@@ -516,7 +518,6 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
     if (authorityMode() && mode == SemanticSearchRequest.Mode.TOKEN) request.setQueryString("");
     if (match != null) {
       request.setSelectedMatchId(match.getId());
-      request.setMatchesRequestId(response.getRequestId());
     }
     activeRequest = request;
     matchesCurrent = false;
@@ -680,7 +681,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
       results.getItems().setAll(reply.getMatches());
       results.getSelectionModel().selectFirst();
     } else results.getItems().clear();
-    status.setText(String.join("\n", reply.getErrors()));
+    status.setText(assistance(reply));
     if (accepted && revision == queryRevision) {
       query.requestFocus();
       query.positionCaret(0);
@@ -862,7 +863,7 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
         .filter(Button.class::isInstance)
         .forEach(node -> node.setDisable(!idle));
     boolean recovery = !closed && !busy && !submitting && needsRecovery() && !canExport();
-    proceed.setDisable(!recovery && !canExport());
+    proceed.setDisable(!recovery && !canContinue());
     copy.setDisable(!canExport());
     copy.setVisible(!busy && !submitting);
     ((FontIcon) proceed.getGraphic()).setIconLiteral(recovery ? "mdi-refresh" : "mdi-arrow-right");
@@ -1032,8 +1033,52 @@ public final class SemanticComposer extends VBox implements AutoCloseable {
         && "(".equals(response.getCode().getLast().getValue());
   }
 
+  SemanticComposer forObservation() {
+    requireExecutable = true;
+    updateControls();
+    return this;
+  }
+
+  private boolean canContinue() {
+    return canExport() && (!requireExecutable || canObserve(response));
+  }
+
+  static boolean canObserve(SemanticSearchResponse reply) {
+    return reply != null && reply.getObservable() != null
+        && reply.getErrors().isEmpty()
+        && (reply.getValueExpressionVersion() == 0
+            ? reply.getObservable().getValueExpression() == null
+            : reply.getValueExpressionVersion() == 1 && reply.isComplete() && reply.isExecutable());
+  }
+
+  private boolean literalInput() {
+    if (!response.isAcceptsValue()) return false;
+    var expectation = response.getExpectation();
+    return expectation == null || !expectation.kinds().contains("OBSERVABLE")
+        || query.getText().strip().matches("[+0-9-].*");
+  }
+
+  static String assistance(SemanticSearchResponse reply) {
+    if (!reply.getErrors().isEmpty()) return String.join("\n", reply.getErrors());
+    var expected = reply.getExpectation();
+    if (expected != null) {
+      String hint = expected.kinds().contains("TEST") ? "Choose a comparison"
+          : "CURRENCY".equals(expected.dimension()) ? "Enter an amount like 2000000.EUR@2015"
+          : "PROBABILITY".equals(expected.dimension()) ? "Enter a probability from 0 to 1"
+          : reply.isAcceptsValue() ? "Enter a number or quantity"
+          : expected.kinds().contains("CONCEPT") ? "Choose a category"
+          : "Choose an observable";
+      if (expected.kinds().contains("OBSERVABLE")) hint += " or choose an observable";
+      return expected.owner() + " " + expected.operator() + "  " + hint
+          + (expected.bearer() == null ? "" : " for " + expected.bearer()) + ". " + expected.close() + ".";
+    }
+    if (reply.isCanCloseScope()) return "Type ) to return to the parent expression.";
+    if (reply.isComplete() && !reply.isExecutable()) return "Ready to copy. This expression cannot run yet.";
+    return "";
+  }
+
   private void finish() {
-    if (!canExport()) return;
+    if (!canContinue()) return;
     Observable accepted = response.getObservable();
     if (accepted == null) {
       // Editor insertion also accepts predicates and incomplete confirmed declarations.
